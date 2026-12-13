@@ -1,6 +1,6 @@
 # Демонстрация ассистента с аудиозаписью
 
-Команды ниже рассчитаны на macOS с `zsh`, Go 1.22+, Docker и доступом к GigaChat API. Перейдите из корня репозитория в каталог `smart-assistent`. Для проверки используйте короткую запись `.m4a`, `.mp3` или `.wav` до 25 МиБ.
+Команды ниже рассчитаны на macOS с `zsh`, Go 1.23+, Docker и доступом к GigaChat API. Перейдите из корня репозитория в каталог `smart-assistent`. Для проверки используйте короткую запись `.m4a`, `.mp3` или `.wav` до 25 МиБ.
 
 ## 1. Запустите PostgreSQL с pgvector
 
@@ -17,6 +17,8 @@ docker run --name smart-assistent-demo-db \
 При следующих запусках используйте `docker start smart-assistent-demo-db`. Проверьте готовность БД командой `docker exec smart-assistent-demo-db pg_isready -U postgres -d smart_assistent`.
 
 ## 2. Подготовьте файл настроек
+
+Можно использовать YAML через `cp config.example.yaml config.yaml`. В нём задайте `speech_provider: gigachat`, `llm_provider: gigachat`, `embedding_provider: gigachat`, `gigachat_credentials` и абсолютный путь `gigachat_ca_file`. Затем запускайте команды из этой инструкции в обоих терминалах из каталога приложения. YAML читается автоматически. Загрузка `.env` нужна при выборе env-способа ниже или для передачи секретов. При совместном использовании env имеет приоритет.
 
 Один раз скопируйте шаблон в локальный `.env`:
 

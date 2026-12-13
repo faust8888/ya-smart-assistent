@@ -26,13 +26,21 @@ const (
 )
 
 type Client struct {
+	retry    httpretry.Config
 	endpoint string
 	apiKey   string
 	model    string
 	http     *http.Client
 }
 
-func New(baseURL, apiKey, model string) (*Client, error) {
+func New(baseURL, apiKey, model string, retries ...httpretry.Config) (*Client, error) {
+	retry := httpretry.DefaultConfig()
+	if len(retries) > 0 {
+		retry = retries[0]
+	}
+	if err := retry.Validate(); err != nil {
+		return nil, err
+	}
 	parsedURL, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil {
 		return nil, fmt.Errorf("invalid speech base URL")
@@ -52,7 +60,7 @@ func New(baseURL, apiKey, model string) (*Client, error) {
 	if strings.TrimSpace(model) == "" {
 		return nil, fmt.Errorf("speech model must not be empty")
 	}
-	return &Client{
+	return &Client{retry: retry,
 		endpoint: strings.TrimRight(parsedURL.String(), "/") + "/audio/transcriptions",
 		apiKey:   strings.TrimSpace(apiKey),
 		model:    strings.TrimSpace(model),
@@ -143,7 +151,7 @@ func (c *Client) Transcribe(ctx context.Context, sourcePath string) (string, err
 	if c.apiKey != "" {
 		request.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
-	response, err := httpretry.Do(ctx, c.http, request)
+	response, err := httpretry.Do(ctx, c.http, request, c.retry)
 	if err != nil {
 		return "", fmt.Errorf("sending speech request: %w", err)
 	}

@@ -47,21 +47,21 @@ func run(logger *slog.Logger, args []string) error {
 	}
 	var giga *gigachat.Client
 	if cfg.LLMProvider == "gigachat" || cfg.SpeechProvider == "gigachat" || cfg.EmbeddingProvider == "gigachat" {
-		giga, err = gigachat.NewWithEmbeddingModel(cfg.GigaCredentials, cfg.GigaScope, cfg.GigaModel, cfg.EmbeddingModel, cfg.GigaCAFile, cfg.ClientTimeout)
+		giga, err = gigachat.NewWithEmbeddingModel(cfg.GigaCredentials, cfg.GigaScope, cfg.GigaModel, cfg.EmbeddingModel, cfg.GigaCAFile, cfg.ClientTimeout, cfg.Retry)
 		if err != nil {
 			return err
 		}
 	}
 	var speechClient app.SpeechClient = giga
 	if cfg.SpeechProvider != "gigachat" {
-		speechClient, err = clients.NewSpeech(cfg.SpeechProvider, clients.SpeechOptions{BaseURL: cfg.SpeechBaseURL, APIKey: cfg.SpeechAPIKey, Model: cfg.SpeechModel})
+		speechClient, err = clients.NewSpeech(cfg.SpeechProvider, clients.SpeechOptions{Retry: &cfg.Retry, BaseURL: cfg.SpeechBaseURL, APIKey: cfg.SpeechAPIKey, Model: cfg.SpeechModel})
 		if err != nil {
 			return err
 		}
 	}
 	var llmClient app.LLMClient = giga
 	if cfg.LLMProvider != "gigachat" {
-		llmClient, err = clients.NewLLM(cfg.LLMProvider, clients.LLMOptions{BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey, Model: cfg.LLMModel})
+		llmClient, err = clients.NewLLM(cfg.LLMProvider, clients.LLMOptions{Retry: &cfg.Retry, BaseURL: cfg.LLMBaseURL, APIKey: cfg.LLMAPIKey, Model: cfg.LLMModel})
 		if err != nil {
 			return err
 		}

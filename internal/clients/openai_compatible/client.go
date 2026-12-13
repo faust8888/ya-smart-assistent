@@ -21,21 +21,29 @@ const (
 )
 
 type Client struct {
+	retry    httpretry.Config
 	endpoint string
 	apiKey   string
 	model    string
 	http     *http.Client
 }
 
-func New(baseURL, apiKey, model string) (*Client, error) {
+func New(baseURL, apiKey, model string, retries ...httpretry.Config) (*Client, error) {
 	return NewWithClient(baseURL, apiKey, model, &http.Client{
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	})
+	}, retries...)
 }
 
-func NewWithClient(baseURL, apiKey, model string, httpClient *http.Client) (*Client, error) {
+func NewWithClient(baseURL, apiKey, model string, httpClient *http.Client, retries ...httpretry.Config) (*Client, error) {
+	retry := httpretry.DefaultConfig()
+	if len(retries) > 0 {
+		retry = retries[0]
+	}
+	if err := retry.Validate(); err != nil {
+		return nil, err
+	}
 	parsedURL, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil {
 		return nil, fmt.Errorf("invalid LLM base URL")
@@ -56,7 +64,7 @@ func NewWithClient(baseURL, apiKey, model string, httpClient *http.Client) (*Cli
 		return nil, fmt.Errorf("LLM model must not be empty")
 	}
 	endpoint := strings.TrimRight(parsedURL.String(), "/") + "/chat/completions"
-	return &Client{
+	return &Client{retry: retry,
 		endpoint: endpoint,
 		apiKey:   strings.TrimSpace(apiKey),
 		model:    strings.TrimSpace(model),
@@ -132,7 +140,7 @@ func (c *Client) complete(ctx context.Context, systemPrompt, userPrompt string) 
 		request.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 
-	response, err := httpretry.Do(ctx, c.http, request)
+	response, err := httpretry.Do(ctx, c.http, request, c.retry)
 	if err != nil {
 		return "", fmt.Errorf("sending LLM request: %w", err)
 	}

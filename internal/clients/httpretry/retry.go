@@ -2,22 +2,43 @@ package httpretry
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"time"
 )
 
-const (
-	maxRetries       = 3
-	initialBackoff   = 250 * time.Millisecond
-	maxRetryAfter    = 10 * time.Second
-	maxDiscardedBody = 32 << 10
-)
+type Config struct {
+	MaxRetries       int           `koanf:"max_retries"`
+	InitialBackoff   time.Duration `koanf:"initial_backoff"`
+	MaxRetryAfter    time.Duration `koanf:"max_retry_after"`
+	MaxDiscardedBody int64         `koanf:"max_discarded_body"`
+}
+
+func DefaultConfig() Config {
+	return Config{MaxRetries: 3, InitialBackoff: 250 * time.Millisecond, MaxRetryAfter: 10 * time.Second, MaxDiscardedBody: 32 << 10}
+}
+func (c Config) Validate() error {
+	if c.MaxRetries < 0 || c.MaxRetries > 30 || c.InitialBackoff <= 0 || c.MaxRetryAfter <= 0 || c.MaxDiscardedBody < 0 {
+		return fmt.Errorf("invalid retry configuration: retries must be 0..30, delays positive and discarded body nonnegative")
+	}
+	if c.InitialBackoff > time.Duration(1<<63-1)>>c.MaxRetries {
+		return fmt.Errorf("retry backoff overflows duration")
+	}
+	return nil
+}
 
 // Do retries only transient HTTP status responses. Network errors are returned
 // immediately because the remote service may already have processed the request.
-func Do(ctx context.Context, client *http.Client, request *http.Request) (*http.Response, error) {
+func Do(ctx context.Context, client *http.Client, request *http.Request, options ...Config) (*http.Response, error) {
+	config := DefaultConfig()
+	if len(options) > 0 {
+		config = options[0]
+	}
+	if err := config.Validate(); err != nil {
+		return nil, err
+	}
 	for attempt := 0; ; attempt++ {
 		attemptRequest := request.Clone(ctx)
 		if attempt > 0 {
@@ -35,15 +56,15 @@ func Do(ctx context.Context, client *http.Client, request *http.Request) (*http.
 		if err != nil {
 			return nil, err
 		}
-		if !retryableStatus(response.StatusCode) || attempt == maxRetries {
+		if !retryableStatus(response.StatusCode) || attempt == config.MaxRetries {
 			return response, nil
 		}
 
-		delay := initialBackoff << attempt
-		if retryAfter := parseRetryAfter(response.Header.Get("Retry-After")); retryAfter > delay {
+		delay := config.InitialBackoff << attempt
+		if retryAfter := parseRetryAfter(response.Header.Get("Retry-After"), config.MaxRetryAfter); retryAfter > delay {
 			delay = retryAfter
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxDiscardedBody))
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, config.MaxDiscardedBody))
 		_ = response.Body.Close()
 
 		timer := time.NewTimer(delay)
@@ -66,13 +87,16 @@ func retryableStatus(status int) bool {
 	}
 }
 
-func parseRetryAfter(value string) time.Duration {
+func parseRetryAfter(value string, maximum time.Duration) time.Duration {
 	if seconds, err := strconv.Atoi(value); err == nil && seconds > 0 {
-		return min(time.Duration(seconds)*time.Second, maxRetryAfter)
+		if int64(seconds) > int64(maximum/time.Second) {
+			return maximum
+		}
+		return min(time.Duration(seconds)*time.Second, maximum)
 	}
 	if timestamp, err := http.ParseTime(value); err == nil {
 		if delay := time.Until(timestamp); delay > 0 {
-			return min(delay, maxRetryAfter)
+			return min(delay, maximum)
 		}
 	}
 	return 0

@@ -24,6 +24,7 @@ const apiURL = "https://api.giga.chat/v1"
 const oauthURL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 
 type Client struct {
+	retry                                     httpretry.Config
 	credentials, scope, model, embeddingModel string
 	http                                      *http.Client
 	mu                                        sync.Mutex
@@ -35,7 +36,14 @@ func New(credentials, scope, model, caFile string, timeout time.Duration) (*Clie
 	return NewWithEmbeddingModel(credentials, scope, model, "Embeddings", caFile, timeout)
 }
 
-func NewWithEmbeddingModel(credentials, scope, model, embeddingModel, caFile string, timeout time.Duration) (*Client, error) {
+func NewWithEmbeddingModel(credentials, scope, model, embeddingModel, caFile string, timeout time.Duration, retries ...httpretry.Config) (*Client, error) {
+	retry := httpretry.DefaultConfig()
+	if len(retries) > 0 {
+		retry = retries[0]
+	}
+	if err := retry.Validate(); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(credentials) == "" {
 		return nil, fmt.Errorf("задайте GIGACHAT_CREDENTIALS")
 	}
@@ -56,7 +64,7 @@ func NewWithEmbeddingModel(credentials, scope, model, embeddingModel, caFile str
 		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 		httpClient.Transport = transport
 	}
-	return &Client{credentials: strings.TrimSpace(credentials), scope: scope, model: model, embeddingModel: embeddingModel, http: httpClient}, nil
+	return &Client{retry: retry, credentials: strings.TrimSpace(credentials), scope: scope, model: model, embeddingModel: embeddingModel, http: httpClient}, nil
 }
 
 func (c *Client) accessToken(ctx context.Context) (string, error) {
@@ -95,7 +103,7 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 }
 
 func (c *Client) send(req *http.Request, result any) error {
-	resp, err := httpretry.Do(req.Context(), c.http, req)
+	resp, err := httpretry.Do(req.Context(), c.http, req, c.retry)
 	if err != nil {
 		return err
 	}
@@ -114,7 +122,7 @@ func (c *Client) chat(ctx context.Context) (*openai_compatible.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openai_compatible.NewWithClient(apiURL, token, c.model, c.http)
+	return openai_compatible.NewWithClient(apiURL, token, c.model, c.http, c.retry)
 }
 func (c *Client) Summarize(ctx context.Context, transcript string) (string, error) {
 	chat, err := c.chat(ctx)

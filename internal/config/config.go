@@ -2,64 +2,116 @@ package config
 
 import (
 	"fmt"
+	"github.com/knadh/koanf/parsers/yaml"
+	"github.com/knadh/koanf/providers/env/v2"
+	"github.com/knadh/koanf/providers/file"
+	"github.com/knadh/koanf/v2"
 	"net"
 	"os"
+	"smart-assistent/internal/clients/httpretry"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Config contains runtime settings loaded from the process environment.
+// Config is loaded once at startup, with environment overriding YAML and defaults.
 type Config struct {
-	GigaCredentials, GigaScope, GigaModel, GigaCAFile string
-	EmbeddingProvider, EmbeddingModel                 string
-	DatabaseURL                                       string
-	UserID                                            string
-	WorkerConcurrency                                 int
-	UploadDir                                         string
-	MaxUploadBytes                                    int64
-	SpeechProvider                                    string
-	SpeechBaseURL                                     string
-	SpeechAPIKey                                      string
-	SpeechModel                                       string
-	LLMProvider                                       string
-	LLMBaseURL                                        string
-	LLMAPIKey                                         string
-	LLMModel                                          string
-	ClientTimeout                                     time.Duration
-	TaskRecoveryAfter                                 time.Duration
-	PprofAddr                                         string
+	GigaCredentials   string           `koanf:"gigachat_credentials"`
+	GigaScope         string           `koanf:"gigachat_scope"`
+	GigaModel         string           `koanf:"gigachat_model"`
+	GigaCAFile        string           `koanf:"gigachat_ca_file"`
+	EmbeddingProvider string           `koanf:"embedding_provider"`
+	EmbeddingModel    string           `koanf:"embedding_model"`
+	DatabaseURL       string           `koanf:"database_url"`
+	UserID            string           `koanf:"smart_assistant_user_id"`
+	WorkerConcurrency int              `koanf:"worker_concurrency"`
+	UploadDir         string           `koanf:"upload_dir"`
+	MaxUploadBytes    int64            `koanf:"max_upload_bytes"`
+	SpeechProvider    string           `koanf:"speech_provider"`
+	SpeechBaseURL     string           `koanf:"speech_base_url"`
+	SpeechAPIKey      string           `koanf:"speech_api_key"`
+	SpeechModel       string           `koanf:"speech_model"`
+	LLMProvider       string           `koanf:"llm_provider"`
+	LLMBaseURL        string           `koanf:"llm_base_url"`
+	LLMAPIKey         string           `koanf:"llm_api_key"`
+	LLMModel          string           `koanf:"llm_model"`
+	ClientTimeout     time.Duration    `koanf:"client_timeout"`
+	TaskRecoveryAfter time.Duration    `koanf:"task_recovery_after"`
+	PprofAddr         string           `koanf:"pprof_addr"`
+	Retry             httpretry.Config `koanf:"retry"`
 }
 
 func Load() (Config, error) {
-	provider := "mock"
-	embeddingProvider := "none"
-	if os.Getenv("GIGACHAT_CREDENTIALS") != "" {
-		provider = "gigachat"
-		embeddingProvider = "gigachat"
+	k := koanf.New(".")
+	path := os.Getenv("CONFIG_FILE")
+	explicit := path != ""
+	if !explicit {
+		path = "config.yaml"
+	}
+	if _, err := os.Stat(path); err == nil {
+		if err := k.Load(file.Provider(path), yaml.Parser()); err != nil {
+			return Config{}, fmt.Errorf("loading config %s: %w", path, err)
+		}
+	} else if explicit || !os.IsNotExist(err) {
+		return Config{}, fmt.Errorf("reading config %s: %w", path, err)
+	}
+	keys := map[string]string{
+		"GIGACHAT_CREDENTIALS":     "gigachat_credentials",
+		"GIGACHAT_SCOPE":           "gigachat_scope",
+		"GIGACHAT_MODEL":           "gigachat_model",
+		"GIGACHAT_CA_FILE":         "gigachat_ca_file",
+		"EMBEDDING_PROVIDER":       "embedding_provider",
+		"EMBEDDING_MODEL":          "embedding_model",
+		"DATABASE_URL":             "database_url",
+		"SMART_ASSISTANT_USER_ID":  "smart_assistant_user_id",
+		"WORKER_CONCURRENCY":       "worker_concurrency",
+		"UPLOAD_DIR":               "upload_dir",
+		"MAX_UPLOAD_BYTES":         "max_upload_bytes",
+		"SPEECH_PROVIDER":          "speech_provider",
+		"SPEECH_BASE_URL":          "speech_base_url",
+		"SPEECH_API_KEY":           "speech_api_key",
+		"SPEECH_MODEL":             "speech_model",
+		"LLM_PROVIDER":             "llm_provider",
+		"LLM_BASE_URL":             "llm_base_url",
+		"LLM_API_KEY":              "llm_api_key",
+		"LLM_MODEL":                "llm_model",
+		"CLIENT_TIMEOUT":           "client_timeout",
+		"TASK_RECOVERY_AFTER":      "task_recovery_after",
+		"PPROF_ADDR":               "pprof_addr",
+		"RETRY_MAX_RETRIES":        "retry.max_retries",
+		"RETRY_INITIAL_BACKOFF":    "retry.initial_backoff",
+		"RETRY_MAX_RETRY_AFTER":    "retry.max_retry_after",
+		"RETRY_MAX_DISCARDED_BODY": "retry.max_discarded_body",
+	}
+	if err := k.Load(env.Provider(".", env.Opt{TransformFunc: func(key, value string) (string, any) {
+		return keys[key], value
+	}}), nil); err != nil {
+		return Config{}, fmt.Errorf("loading environment: %w", err)
 	}
 	cfg := Config{
-		GigaCAFile:        os.Getenv("GIGACHAT_CA_FILE"),
-		EmbeddingProvider: strings.ToLower(strings.TrimSpace(envOr("EMBEDDING_PROVIDER", embeddingProvider))),
-		EmbeddingModel:    envOr("EMBEDDING_MODEL", "Embeddings"),
-		GigaCredentials:   os.Getenv("GIGACHAT_CREDENTIALS"), GigaScope: envOr("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"), GigaModel: envOr("GIGACHAT_MODEL", "GigaChat-2-Pro"),
-		DatabaseURL:       os.Getenv("DATABASE_URL"),
-		UserID:            envOr("SMART_ASSISTANT_USER_ID", "local"),
-		WorkerConcurrency: 2,
-		UploadDir:         envOr("UPLOAD_DIR", "./data/uploads"),
-		MaxUploadBytes:    100 << 20,
-		SpeechProvider:    strings.ToLower(strings.TrimSpace(envOr("SPEECH_PROVIDER", provider))),
-		SpeechBaseURL:     os.Getenv("SPEECH_BASE_URL"),
-		SpeechAPIKey:      os.Getenv("SPEECH_API_KEY"),
-		SpeechModel:       os.Getenv("SPEECH_MODEL"),
-		LLMProvider:       strings.ToLower(strings.TrimSpace(envOr("LLM_PROVIDER", provider))),
-		LLMBaseURL:        os.Getenv("LLM_BASE_URL"),
-		LLMAPIKey:         os.Getenv("LLM_API_KEY"),
-		LLMModel:          os.Getenv("LLM_MODEL"),
-		PprofAddr:         strings.TrimSpace(os.Getenv("PPROF_ADDR")),
-		ClientTimeout:     2 * time.Minute,
-		TaskRecoveryAfter: 5 * time.Minute,
+		UserID: "local", UploadDir: "./data/uploads", WorkerConcurrency: 2, MaxUploadBytes: 100 << 20,
+		GigaScope: "GIGACHAT_API_PERS", GigaModel: "GigaChat-2-Pro", EmbeddingModel: "Embeddings",
+		ClientTimeout: 2 * time.Minute, TaskRecoveryAfter: 5 * time.Minute, Retry: httpretry.DefaultConfig(),
 	}
+	if err := k.Unmarshal("", &cfg); err != nil {
+		return Config{}, fmt.Errorf("invalid configuration types")
+	}
+	provider, embedding := "mock", "none"
+	if strings.TrimSpace(cfg.GigaCredentials) != "" {
+		provider, embedding = "gigachat", "gigachat"
+	}
+	if !k.Exists("speech_provider") {
+		cfg.SpeechProvider = provider
+	}
+	if !k.Exists("llm_provider") {
+		cfg.LLMProvider = provider
+	}
+	if !k.Exists("embedding_provider") {
+		cfg.EmbeddingProvider = embedding
+	}
+	cfg.SpeechProvider = strings.ToLower(strings.TrimSpace(cfg.SpeechProvider))
+	cfg.LLMProvider = strings.ToLower(strings.TrimSpace(cfg.LLMProvider))
+	cfg.EmbeddingProvider = strings.ToLower(strings.TrimSpace(cfg.EmbeddingProvider))
 	if cfg.EmbeddingProvider != "none" && cfg.EmbeddingProvider != "gigachat" {
 		return Config{}, fmt.Errorf("EMBEDDING_PROVIDER должен быть none или gigachat")
 	}
@@ -72,29 +124,11 @@ func Load() (Config, error) {
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("переменная DATABASE_URL не задана")
 	}
-	if err := parsePositiveInt("WORKER_CONCURRENCY", &cfg.WorkerConcurrency); err != nil {
+	if cfg.WorkerConcurrency < 1 || cfg.MaxUploadBytes < 1 || cfg.ClientTimeout <= 0 {
+		return Config{}, fmt.Errorf("worker_concurrency, max_upload_bytes and client_timeout must be positive")
+	}
+	if err := cfg.Retry.Validate(); err != nil {
 		return Config{}, err
-	}
-	if raw := os.Getenv("MAX_UPLOAD_BYTES"); raw != "" {
-		parsed, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || parsed < 1 {
-			return Config{}, fmt.Errorf("MAX_UPLOAD_BYTES должен быть положительным целым числом")
-		}
-		cfg.MaxUploadBytes = parsed
-	}
-	if raw := os.Getenv("CLIENT_TIMEOUT"); raw != "" {
-		timeout, err := time.ParseDuration(raw)
-		if err != nil || timeout <= 0 {
-			return Config{}, fmt.Errorf("CLIENT_TIMEOUT должен быть положительной длительностью, например 30s или 2m")
-		}
-		cfg.ClientTimeout = timeout
-	}
-	if raw := os.Getenv("TASK_RECOVERY_AFTER"); raw != "" {
-		after, err := time.ParseDuration(raw)
-		if err != nil || after <= 0 {
-			return Config{}, fmt.Errorf("TASK_RECOVERY_AFTER должен быть положительной длительностью, например 5m")
-		}
-		cfg.TaskRecoveryAfter = after
 	}
 	if cfg.TaskRecoveryAfter <= cfg.ClientTimeout || cfg.TaskRecoveryAfter-cfg.ClientTimeout < time.Minute {
 		return Config{}, fmt.Errorf("TASK_RECOVERY_AFTER должен превышать CLIENT_TIMEOUT минимум на 1m")
@@ -133,24 +167,4 @@ func validatePprofAddr(address string) error {
 		return fmt.Errorf("PPROF_ADDR должен содержать TCP-порт от 1 до 65535")
 	}
 	return nil
-}
-
-func parsePositiveInt(name string, target *int) error {
-	raw := os.Getenv(name)
-	if raw == "" {
-		return nil
-	}
-	parsed, err := strconv.Atoi(raw)
-	if err != nil || parsed < 1 {
-		return fmt.Errorf("%s должен быть положительным целым числом", name)
-	}
-	*target = parsed
-	return nil
-}
-
-func envOr(name, fallback string) string {
-	if value := os.Getenv(name); value != "" {
-		return value
-	}
-	return fallback
 }
