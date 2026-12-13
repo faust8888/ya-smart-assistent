@@ -84,7 +84,7 @@ func (s *Store) applyMigration(ctx context.Context, filename string) error {
 	if err != nil {
 		return fmt.Errorf("starting migration %s: %w", version, err)
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(73492154)`); err != nil {
 		return fmt.Errorf("locking migration runner: %w", err)
@@ -187,7 +187,7 @@ func (s *Store) CreateMeetingWithTask(ctx context.Context, userID string, file d
 	if err != nil {
 		return domain.Meeting{}, fmt.Errorf("starting meeting transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 
 	var meeting domain.Meeting
 	err = tx.QueryRow(ctx, `
@@ -224,7 +224,7 @@ func (s *Store) ShareMeeting(ctx context.Context, ownerID, meetingID, sharedWith
 	if err != nil {
 		return fmt.Errorf("starting meeting share transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 
 	var foundMeetingID string
 	if err := tx.QueryRow(ctx, `
@@ -307,7 +307,7 @@ func (s *Store) DeleteMeeting(ctx context.Context, userID, meetingID string) (st
 	if err != nil {
 		return "", fmt.Errorf("starting meeting deletion transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 
 	var sourcePath string
 	var status domain.ProcessingStatus
@@ -442,7 +442,7 @@ func (s *Store) RetryMeeting(ctx context.Context, userID, meetingID string) erro
 	if err != nil {
 		return fmt.Errorf("starting retry transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 
 	var taskID string
 	var status domain.ProcessingStatus
@@ -615,7 +615,7 @@ func (s *Store) RecoverStaleTasks(ctx context.Context, staleBefore time.Time) (i
 	if err != nil {
 		return 0, fmt.Errorf("starting stale task recovery: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 
 	rows, err := tx.Query(ctx, `
 		SELECT id::text, meeting_id::text
@@ -703,7 +703,7 @@ func (s *Store) ClaimNextTask(ctx context.Context) (domain.ProcessingTask, bool,
 	if err != nil {
 		return domain.ProcessingTask{}, false, fmt.Errorf("starting task claim: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 
 	var task domain.ProcessingTask
 	err = tx.QueryRow(ctx, `
@@ -742,7 +742,7 @@ func (s *Store) SaveTranscript(ctx context.Context, meetingID, transcript string
 	if err != nil {
 		return fmt.Errorf("starting transcript transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO transcripts (meeting_id, content) VALUES ($1, $2)
 		ON CONFLICT (meeting_id) DO UPDATE SET content = EXCLUDED.content, created_at = now()
@@ -766,7 +766,7 @@ func (s *Store) SaveSummary(ctx context.Context, meetingID, summary string) erro
 	if err != nil {
 		return fmt.Errorf("starting summary transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO summaries (meeting_id, content) VALUES ($1, $2)
 		ON CONFLICT (meeting_id) DO UPDATE SET content = EXCLUDED.content, created_at = now()
@@ -790,7 +790,7 @@ func (s *Store) CompleteTask(ctx context.Context, meetingID string) error {
 	if err != nil {
 		return fmt.Errorf("starting completion transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 	if err := updateStatus(ctx, tx, meetingID, domain.StatusSummarized, domain.StatusCompleted); err != nil {
 		return err
 	}
@@ -808,7 +808,7 @@ func (s *Store) FailTask(ctx context.Context, meetingID, message string) error {
 	if err != nil {
 		return fmt.Errorf("starting failure transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 	var taskID string
 	err = tx.QueryRow(ctx, `
 		UPDATE processing_tasks SET status = $1, error_text = $2, updated_at = now()
@@ -838,7 +838,7 @@ func (s *Store) RequeueTask(ctx context.Context, meetingID, reason string) (doma
 	if err != nil {
 		return "", false, fmt.Errorf("starting task requeue transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 
 	var taskID string
 	var currentStatus domain.ProcessingStatus

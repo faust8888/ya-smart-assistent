@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"smart-assistent/internal/clients/httpretry"
@@ -27,7 +26,7 @@ type Client struct {
 	retry                                     httpretry.Config
 	credentials, scope, model, embeddingModel string
 	http                                      *http.Client
-	mu                                        sync.Mutex
+	tokenLock                                 chan struct{}
 	token                                     string
 	expiry                                    time.Time
 }
@@ -64,12 +63,22 @@ func NewWithEmbeddingModel(credentials, scope, model, embeddingModel, caFile str
 		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 		httpClient.Transport = transport
 	}
-	return &Client{retry: retry, credentials: strings.TrimSpace(credentials), scope: scope, model: model, embeddingModel: embeddingModel, http: httpClient}, nil
+	return &Client{tokenLock: make(chan struct{}, 1), retry: retry, credentials: strings.TrimSpace(credentials), scope: scope, model: model, embeddingModel: embeddingModel, http: httpClient}, nil
 }
 
 func (c *Client) accessToken(ctx context.Context) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	select {
+	case c.tokenLock <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-c.tokenLock }()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if time.Now().Add(time.Minute).Before(c.expiry) {
 		return c.token, nil
 	}

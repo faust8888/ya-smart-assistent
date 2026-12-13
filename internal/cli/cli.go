@@ -96,6 +96,12 @@ func HelpRequested(args []string) bool {
 
 func UserFacingError(err error) string {
 	switch {
+	case errors.Is(err, app.ErrInvalidMeetingID):
+		return "Некорректный ID встречи. Укажите UUID из команды list или load."
+	case errors.Is(err, context.DeadlineExceeded):
+		return "Время ожидания истекло. Повторите попытку позже."
+	case errors.Is(err, context.Canceled):
+		return "Операция отменена."
 	case errors.Is(err, app.ErrNotFound):
 		return "Встреча не найдена или недоступна текущему пользователю."
 	case errors.Is(err, app.ErrTranscriptNotReady):

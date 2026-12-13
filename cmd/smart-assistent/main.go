@@ -22,6 +22,7 @@ import (
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	slog.SetDefault(logger)
 	if cli.HelpRequested(os.Args[1:]) {
 		cli.PrintUsage(os.Stdout)
 		logger.Info("application stopped", "reason", "help requested")

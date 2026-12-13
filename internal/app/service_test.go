@@ -179,14 +179,14 @@ func TestStartReturnsRegisteredUser(t *testing.T) {
 func TestLoadCreatesMeetingAndTaskFromStoredFile(t *testing.T) {
 	service, repository, files, _ := newServiceFakes()
 	files.savedFile = domain.UploadedFile{Path: "/uploads/random.txt", OriginalName: "notes.txt", SizeBytes: 12}
-	repository.meeting = domain.Meeting{ID: "meeting-1", UserID: "user-1", Status: domain.StatusCreated}
+	repository.meeting = domain.Meeting{ID: "891ded82-653b-4136-bfc0-55859c2d65ba", UserID: "user-1", Status: domain.StatusCreated}
 	sourcePath := filepath.Join(t.TempDir(), "notes.txt")
 
 	meeting, err := service.Load(context.Background(), "alice", sourcePath)
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if meeting.ID != "meeting-1" {
+	if meeting.ID != "891ded82-653b-4136-bfc0-55859c2d65ba" {
 		t.Fatalf("Load() meeting ID = %q, want meeting-1", meeting.ID)
 	}
 	if files.savedPath != sourcePath {
@@ -236,11 +236,11 @@ func TestLoadRetainsFileWhenCommitOutcomeIsUnknown(t *testing.T) {
 func TestAskUsesMeetingContextAndStoresAnswerForRequestingUser(t *testing.T) {
 	service, repository, _, llm := newServiceFakes()
 	repository.meeting = domain.Meeting{
-		ID: "meeting-1", UserID: "owner-1", Status: domain.StatusCompleted,
+		ID: "891ded82-653b-4136-bfc0-55859c2d65ba", UserID: "owner-1", Status: domain.StatusCompleted,
 		Summary: "Discussed delivery dates", Transcript: "The team agreed on Friday.",
 	}
 
-	answer, err := service.Ask(context.Background(), "alice", "meeting-1", "  What date?  ")
+	answer, err := service.Ask(context.Background(), "alice", "891ded82-653b-4136-bfc0-55859c2d65ba", "  What date?  ")
 	if err != nil {
 		t.Fatalf("Ask() error = %v", err)
 	}
@@ -253,7 +253,7 @@ func TestAskUsesMeetingContextAndStoresAnswerForRequestingUser(t *testing.T) {
 	if !strings.Contains(llm.answerContext, "Discussed delivery dates") || !strings.Contains(llm.answerContext, "Friday") {
 		t.Fatalf("LLM context does not contain meeting materials: %q", llm.answerContext)
 	}
-	if repository.savedAnswerUserID != "user-1" || repository.savedAnswerMeeting != "meeting-1" {
+	if repository.savedAnswerUserID != "user-1" || repository.savedAnswerMeeting != "891ded82-653b-4136-bfc0-55859c2d65ba" {
 		t.Fatalf("saved Q&A scope = user %q, meeting %q", repository.savedAnswerUserID, repository.savedAnswerMeeting)
 	}
 	if repository.savedQuestion != "What date?" || repository.savedAnswer != "answer" {
@@ -263,15 +263,15 @@ func TestAskUsesMeetingContextAndStoresAnswerForRequestingUser(t *testing.T) {
 
 func TestAskRejectsEmptyQuestionAndUnreadyMeeting(t *testing.T) {
 	service, repository, _, llm := newServiceFakes()
-	if _, err := service.Ask(context.Background(), "alice", "meeting-1", "  "); !errors.Is(err, ErrQuestionEmpty) {
+	if _, err := service.Ask(context.Background(), "alice", "891ded82-653b-4136-bfc0-55859c2d65ba", "  "); !errors.Is(err, ErrQuestionEmpty) {
 		t.Fatalf("Ask() empty question error = %v, want ErrQuestionEmpty", err)
 	}
 	if llm.answerCalls != 0 {
 		t.Fatalf("LLM called %d times for empty question", llm.answerCalls)
 	}
 
-	repository.meeting = domain.Meeting{ID: "meeting-1", Status: domain.StatusProcessing}
-	if _, err := service.Ask(context.Background(), "alice", "meeting-1", "question"); !errors.Is(err, ErrMeetingNotReady) {
+	repository.meeting = domain.Meeting{ID: "891ded82-653b-4136-bfc0-55859c2d65ba", Status: domain.StatusProcessing}
+	if _, err := service.Ask(context.Background(), "alice", "891ded82-653b-4136-bfc0-55859c2d65ba", "question"); !errors.Is(err, ErrMeetingNotReady) {
 		t.Fatalf("Ask() unready meeting error = %v, want ErrMeetingNotReady", err)
 	}
 	if llm.answerCalls != 0 {
@@ -297,7 +297,7 @@ func TestChatRejectsMissingMeetingContext(t *testing.T) {
 
 func TestFindTrimsQueryBeforeRepositoryCall(t *testing.T) {
 	service, repository, _, _ := newServiceFakes()
-	repository.findResults = []domain.Meeting{{ID: "meeting-1"}}
+	repository.findResults = []domain.Meeting{{ID: "891ded82-653b-4136-bfc0-55859c2d65ba"}}
 
 	meetings, err := service.Find(context.Background(), "alice", "  delivery dates  ")
 	if err != nil {
@@ -306,7 +306,7 @@ func TestFindTrimsQueryBeforeRepositoryCall(t *testing.T) {
 	if repository.findQuery != "delivery dates" {
 		t.Fatalf("repository query = %q, want trimmed phrase", repository.findQuery)
 	}
-	if len(meetings) != 1 || meetings[0].ID != "meeting-1" {
+	if len(meetings) != 1 || meetings[0].ID != "891ded82-653b-4136-bfc0-55859c2d65ba" {
 		t.Fatalf("Find() results = %#v, want meeting-1", meetings)
 	}
 }
@@ -315,7 +315,7 @@ func TestTranscriptDoesNotExposeMeetingToUnauthorizedUser(t *testing.T) {
 	service, repository, _, _ := newServiceFakes()
 	repository.getMeetingErr = ErrNotFound
 
-	_, err := service.Transcript(context.Background(), "mallory", "meeting-1")
+	_, err := service.Transcript(context.Background(), "mallory", "891ded82-653b-4136-bfc0-55859c2d65ba")
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Transcript() error = %v, want ErrNotFound", err)
 	}
@@ -342,3 +342,33 @@ func (*repositoryFake) PendingFileDeletions(context.Context) ([]domain.FileDelet
 	return nil, nil
 }
 func (*repositoryFake) FinishFileDeletion(context.Context, string) error { return nil }
+
+func TestMeetingOperationsRejectInvalidIDBeforeRepositoryAccess(t *testing.T) {
+	service := NewService(nil, nil, nil, nil)
+	for _, id := range []string{"", "MEETING_ID=891ded82-653b-4136-bfc0-55859c2d65ba", "invalid", "891ded82-653b-4136-bfc0-55859c2d65bz"} {
+		operations := map[string]func() error{
+			"status":     func() error { _, err := service.Status(context.Background(), "alice", id); return err },
+			"get":        func() error { _, err := service.Transcript(context.Background(), "alice", id); return err },
+			"summary":    func() error { _, err := service.Summary(context.Background(), "alice", id); return err },
+			"history":    func() error { _, err := service.History(context.Background(), "alice", id); return err },
+			"retry":      func() error { return service.Retry(context.Background(), "alice", id) },
+			"delete":     func() error { return service.Delete(context.Background(), "alice", id) },
+			"share":      func() error { return service.Share(context.Background(), "alice", id, "bob") },
+			"unshare":    func() error { return service.Unshare(context.Background(), "alice", id, "bob") },
+			"ask":        func() error { _, err := service.Ask(context.Background(), "alice", id, "question"); return err },
+			"qa-history": func() error { _, err := service.QuestionHistory(context.Background(), "alice", id); return err },
+		}
+		for name, operation := range operations {
+			t.Run(name+"/"+id, func(t *testing.T) {
+				if err := operation(); !errors.Is(err, ErrInvalidMeetingID) {
+					t.Fatalf("error=%v, want invalid ID", err)
+				}
+			})
+		}
+	}
+	for _, id := range []string{"891ded82-653b-4136-bfc0-55859c2d65ba", "891DED82-653B-4136-BFC0-55859C2D65BA"} {
+		if err := validateMeetingID(id); err != nil {
+			t.Fatalf("valid ID rejected: %v", err)
+		}
+	}
+}

@@ -31,7 +31,7 @@ func (s *Store) NewSemanticSearch(ctx context.Context, client Embedder, modelID 
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(73492154)`); err != nil {
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func (s *SemanticSearch) IndexMeeting(ctx context.Context, id, transcript string
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTransaction(ctx, tx)
 	for i, chunk := range chunks {
 		if len(vectors[i]) == 0 || len(vectors[i]) > 4000 {
 			return fmt.Errorf("embedding dimension %d is outside pgvector halfvec range", len(vectors[i]))

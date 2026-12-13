@@ -3,6 +3,7 @@ package gigachat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -103,5 +104,57 @@ func TestMeetingRequestsUseSharedOAuthToken(t *testing.T) {
 	}
 	if len(paths) != 7 {
 		t.Fatalf("unexpected requests: %v", paths)
+	}
+}
+
+func TestTokenWaitHonorsCancellationAndSharesRefresh(t *testing.T) {
+	c, err := New("test-key", "scope", "model", "", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	c.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		close(started)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+		body := fmt.Sprintf(`{"access_token":"shared","expires_at":%d}`, time.Now().Add(time.Hour).UnixMilli())
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})
+	ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+	defer stop()
+	first := make(chan error, 1)
+	go func() { _, err := c.accessToken(ctx); first <- err }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	waiter := make(chan error, 1)
+	go func() { _, err := c.accessToken(waitCtx); waiter <- err }()
+	select {
+	case err := <-waiter:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("waiting error=%v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("token waiter ignored deadline")
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if token, err := c.accessToken(ctx); err != nil || token != "shared" {
+		t.Fatalf("cached token=%q, err=%v", token, err)
+	}
+	canceled, cancelNow := context.WithCancel(ctx)
+	cancelNow()
+	if _, err := c.accessToken(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled cached request: %v", err)
 	}
 }

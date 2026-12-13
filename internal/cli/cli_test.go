@@ -89,3 +89,23 @@ func TestRunTUIStopsReadingWhenContextIsCanceled(t *testing.T) {
 		t.Fatal("RunTUI() did not stop after cancellation")
 	}
 }
+
+func TestMeetingIDErrorIsReadableInCLIAndTUI(t *testing.T) {
+	const want = "Некорректный ID встречи. Укажите UUID из команды list или load."
+	runner := Runner{Service: app.NewService(nil, nil, nil, nil), Out: io.Discard, Err: io.Discard}
+	err := runner.Run(context.Background(), []string{"status", "not-a-uuid"})
+	if !errors.Is(err, app.ErrInvalidMeetingID) || UserFacingError(err) != want {
+		t.Fatalf("unexpected CLI error: %v", err)
+	}
+	var output strings.Builder
+	runner.Out = &output
+	runner.In = strings.NewReader("2\nnot-a-uuid\n0\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := runner.RunTUI(ctx, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), want) {
+		t.Fatalf("missing readable TUI error: %s", output.String())
+	}
+}

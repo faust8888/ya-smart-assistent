@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 )
 
 var (
+	ErrInvalidMeetingID       = errors.New("invalid meeting identifier")
 	ErrNotFound               = errors.New("meeting not found")
 	ErrTranscriptNotReady     = errors.New("transcript is not ready")
 	ErrSummaryNotReady        = errors.New("summary is not ready")
@@ -74,6 +76,9 @@ func (s *Service) Health(ctx context.Context) error {
 }
 
 func (s *Service) Share(ctx context.Context, ownerExternalID, meetingID, recipientExternalID string) error {
+	if err := validateMeetingID(meetingID); err != nil {
+		return err
+	}
 	ownerExternalID = strings.TrimSpace(ownerExternalID)
 	owner, err := s.Start(ctx, ownerExternalID)
 	if err != nil {
@@ -106,6 +111,9 @@ func (s *Service) Share(ctx context.Context, ownerExternalID, meetingID, recipie
 }
 
 func (s *Service) Unshare(ctx context.Context, ownerExternalID, meetingID, recipientExternalID string) error {
+	if err := validateMeetingID(meetingID); err != nil {
+		return err
+	}
 	ownerExternalID = strings.TrimSpace(ownerExternalID)
 	recipientExternalID = strings.TrimSpace(recipientExternalID)
 	owner, err := s.Start(ctx, ownerExternalID)
@@ -206,6 +214,9 @@ func (s *Service) Status(ctx context.Context, externalUserID, meetingID string) 
 }
 
 func (s *Service) History(ctx context.Context, externalUserID, meetingID string) ([]domain.ProcessingEvent, error) {
+	if err := validateMeetingID(meetingID); err != nil {
+		return nil, err
+	}
 	user, err := s.Start(ctx, externalUserID)
 	if err != nil {
 		return nil, err
@@ -221,6 +232,9 @@ func (s *Service) History(ctx context.Context, externalUserID, meetingID string)
 }
 
 func (s *Service) Retry(ctx context.Context, externalUserID, meetingID string) error {
+	if err := validateMeetingID(meetingID); err != nil {
+		return err
+	}
 	user, err := s.Start(ctx, externalUserID)
 	if err != nil {
 		return err
@@ -241,6 +255,9 @@ func (s *Service) Retry(ctx context.Context, externalUserID, meetingID string) e
 }
 
 func (s *Service) Delete(ctx context.Context, externalUserID, meetingID string) error {
+	if err := validateMeetingID(meetingID); err != nil {
+		return err
+	}
 	user, err := s.Start(ctx, externalUserID)
 	if err != nil {
 		return err
@@ -346,6 +363,9 @@ func (s *Service) Chat(ctx context.Context, externalUserID, question string) (st
 }
 
 func (s *Service) Ask(ctx context.Context, externalUserID, meetingID, question string) (string, error) {
+	if err := validateMeetingID(meetingID); err != nil {
+		return "", err
+	}
 	question = strings.TrimSpace(question)
 	if question == "" {
 		return "", ErrQuestionEmpty
@@ -395,6 +415,9 @@ func (s *Service) Ask(ctx context.Context, externalUserID, meetingID, question s
 }
 
 func (s *Service) QuestionHistory(ctx context.Context, externalUserID, meetingID string) ([]domain.QuestionAnswer, error) {
+	if err := validateMeetingID(meetingID); err != nil {
+		return nil, err
+	}
 	user, err := s.Start(ctx, externalUserID)
 	if err != nil {
 		return nil, err
@@ -414,6 +437,9 @@ func (s *Service) QuestionHistory(ctx context.Context, externalUserID, meetingID
 }
 
 func (s *Service) get(ctx context.Context, externalUserID, meetingID string) (domain.Meeting, error) {
+	if err := validateMeetingID(meetingID); err != nil {
+		return domain.Meeting{}, err
+	}
 	user, err := s.Start(ctx, externalUserID)
 	if err != nil {
 		return domain.Meeting{}, err
@@ -426,4 +452,19 @@ func (s *Service) get(ctx context.Context, externalUserID, meetingID string) (do
 		return domain.Meeting{}, fmt.Errorf("getting meeting: %w", err)
 	}
 	return meeting, nil
+}
+
+// Meeting IDs use the canonical UUID form emitted by the repository.
+func validateMeetingID(id string) error {
+	if len(id) != 36 || id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' {
+		return ErrInvalidMeetingID
+	}
+	compact := strings.ReplaceAll(id, "-", "")
+	if len(compact) != 32 {
+		return ErrInvalidMeetingID
+	}
+	if _, err := hex.DecodeString(compact); err != nil {
+		return ErrInvalidMeetingID
+	}
+	return nil
 }
