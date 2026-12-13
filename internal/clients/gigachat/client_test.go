@@ -1,0 +1,107 @@
+package gigachat
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestMeetingRequestsUseSharedOAuthToken(t *testing.T) {
+	c, err := New("test-key", "GIGACHAT_API_PERS", "test-model", "", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		paths = append(paths, r.URL.Path)
+		body := ""
+		if r.URL.String() == oauthURL {
+			if r.Header.Get("Authorization") != "Basic test-key" || r.FormValue("scope") != "GIGACHAT_API_PERS" || r.Header.Get("RqUID") == "" {
+				t.Fatal("invalid oauth request")
+			}
+			body = fmt.Sprintf(`{"access_token":"test-token","expires_at":%d}`, time.Now().Add(time.Hour).UnixMilli())
+		} else {
+			if r.Header.Get("Authorization") != "Bearer test-token" {
+				t.Fatal("missing bearer token")
+			}
+			switch r.URL.Path {
+			case "/v1/files":
+				if r.FormValue("purpose") != "general" {
+					t.Fatal("invalid file purpose")
+				}
+				file, header, err := r.FormFile("file")
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = file.Close()
+				if header.Header.Get("Content-Type") != "audio/x-m4a" {
+					t.Fatalf("audio MIME type = %q", header.Header.Get("Content-Type"))
+				}
+				body = `{"id":"fixture"}`
+			case "/v1/files/fixture/delete":
+				body = "{}"
+			case "/v1/chat/completions":
+				var payload struct {
+					Model    string
+					Messages []struct {
+						Content     string
+						Attachments []string
+					}
+				}
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Model != "test-model" || len(payload.Messages) == 0 {
+					t.Fatal("invalid generation request")
+				}
+				if len(payload.Messages) == 1 && (len(payload.Messages[0].Attachments) != 1 || payload.Messages[0].Attachments[0] != "fixture") {
+					t.Fatal("missing attachment")
+				}
+				body = `{"choices":[{"message":{"content":"результат"}}]}`
+			case "/v1/embeddings":
+				var payload struct {
+					Model string
+					Input []string
+				}
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Model != "Embeddings" || len(payload.Input) != 1 {
+					t.Fatal("invalid embeddings request")
+				}
+				body = `{"data":[{"index":0,"embedding":[1` + strings.Repeat(",0", 1023) + `]}]}`
+			default:
+				t.Fatalf("unexpected URL %s", r.URL)
+			}
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})
+	old := http.DefaultTransport
+	http.DefaultTransport = transport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "meeting.m4a")
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Transcribe(ctx, path); err != nil || got != "результат" {
+		t.Fatalf("transcribe: %q, %v", got, err)
+	}
+	if got, err := c.Summarize(ctx, "запись"); err != nil || got != "результат" {
+		t.Fatalf("summarize: %q, %v", got, err)
+	}
+	if got, err := c.Answer(ctx, "материалы", "когда?"); err != nil || got != "результат" {
+		t.Fatalf("answer: %q, %v", got, err)
+	}
+	if got, err := c.Embed(ctx, []string{"встреча"}); err != nil || len(got) != 1 || len(got[0]) != 1024 {
+		t.Fatalf("embed: %v", err)
+	}
+	if len(paths) != 7 {
+		t.Fatalf("unexpected requests: %v", paths)
+	}
+}
