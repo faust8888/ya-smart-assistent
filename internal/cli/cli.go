@@ -59,7 +59,7 @@ func PrintUsage(writer io.Writer) {
   SMART_ASSISTANT_USER_ID      пользователь по умолчанию (local)
   WORKER_CONCURRENCY           число фоновых workers (по умолчанию 2)
   UPLOAD_DIR                   локальное хранилище файлов (по умолчанию ./data/uploads)
-  MAX_UPLOAD_BYTES             максимальный размер файла (по умолчанию 104857600)
+  MAX_UPLOAD_BYTES             максимальный размер файла (по умолчанию 2147483648)
   SPEECH_PROVIDER              gigachat, mock или openai-audio
   SPEECH_BASE_URL              базовый URL API распознавания аудио
   SPEECH_API_KEY               ключ API (необязательно для локального endpoint)
@@ -209,6 +209,9 @@ func (r Runner) Run(ctx context.Context, args []string) error {
 			meeting.Status,
 			meeting.StatusUpdatedAt.Format(time.RFC3339),
 		)
+		if meeting.ChunksTotal > 0 {
+			fmt.Fprintf(r.Out, "Распознано фрагментов: %d из %d (длительность %s)\n", meeting.ChunksDone, meeting.ChunksTotal, time.Duration(meeting.DurationMS)*time.Millisecond)
+		}
 		if meeting.Error != "" {
 			fmt.Fprintf(r.Out, "Ошибка обработки: %s\n", meeting.Error)
 		}

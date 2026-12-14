@@ -99,6 +99,9 @@ func run(logger *slog.Logger, args []string) error {
 	defer store.Close()
 
 	worker := app.NewWorker(store, fileStorage, speechClient, llmClient, logger, 500*time.Millisecond, cfg.TaskRecoveryAfter)
+	if cfg.Media.Enabled {
+		worker.UseMedia(cfg.Media, store, cfg.Media.ChunkDuration)
+	}
 	service := app.NewService(store, fileStorage, llmClient, logger)
 	if cfg.EmbeddingProvider == "gigachat" {
 		setupCtx, stopSetup := context.WithTimeout(rootContext, 10*time.Second)

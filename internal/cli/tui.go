@@ -142,6 +142,9 @@ func (r Runner) runTUIAction(ctx context.Context, userID, choice string, input *
 		}
 		_, err = fmt.Fprintf(r.Out, "Встреча: %s\nСоздана: %s\nСтатус: %s\nСтатус изменён: %s\nОшибка: %s\n",
 			meeting.ID, meeting.CreatedAt.Format(time.RFC3339), meeting.Status, meeting.StatusUpdatedAt.Format(time.RFC3339), meeting.Error)
+		if err == nil && meeting.ChunksTotal > 0 {
+			_, err = fmt.Fprintf(r.Out, "Распознано фрагментов: %d из %d (длительность %s)\n", meeting.ChunksDone, meeting.ChunksTotal, time.Duration(meeting.DurationMS)*time.Millisecond)
+		}
 		return err
 	case "3":
 		meetingID, err := input.read(ctx, r.Out, "ID встречи: ")

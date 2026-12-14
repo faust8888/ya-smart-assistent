@@ -8,6 +8,7 @@ import (
 	"github.com/knadh/koanf/v2"
 	"net"
 	"os"
+	"smart-assistent/internal/adapter/media"
 	"smart-assistent/internal/clients/httpretry"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 // Config is loaded once at startup, with environment overriding YAML and defaults.
 type Config struct {
+	Media             media.Audio      `koanf:"media"`
 	GigaCredentials   string           `koanf:"gigachat_credentials"`
 	GigaScope         string           `koanf:"gigachat_scope"`
 	GigaModel         string           `koanf:"gigachat_model"`
@@ -56,32 +58,37 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("reading config %s: %w", path, err)
 	}
 	keys := map[string]string{
-		"GIGACHAT_CREDENTIALS":     "gigachat_credentials",
-		"GIGACHAT_SCOPE":           "gigachat_scope",
-		"GIGACHAT_MODEL":           "gigachat_model",
-		"GIGACHAT_CA_FILE":         "gigachat_ca_file",
-		"EMBEDDING_PROVIDER":       "embedding_provider",
-		"EMBEDDING_MODEL":          "embedding_model",
-		"DATABASE_URL":             "database_url",
-		"SMART_ASSISTANT_USER_ID":  "smart_assistant_user_id",
-		"WORKER_CONCURRENCY":       "worker_concurrency",
-		"UPLOAD_DIR":               "upload_dir",
-		"MAX_UPLOAD_BYTES":         "max_upload_bytes",
-		"SPEECH_PROVIDER":          "speech_provider",
-		"SPEECH_BASE_URL":          "speech_base_url",
-		"SPEECH_API_KEY":           "speech_api_key",
-		"SPEECH_MODEL":             "speech_model",
-		"LLM_PROVIDER":             "llm_provider",
-		"LLM_BASE_URL":             "llm_base_url",
-		"LLM_API_KEY":              "llm_api_key",
-		"LLM_MODEL":                "llm_model",
-		"CLIENT_TIMEOUT":           "client_timeout",
-		"TASK_RECOVERY_AFTER":      "task_recovery_after",
-		"PPROF_ADDR":               "pprof_addr",
-		"RETRY_MAX_RETRIES":        "retry.max_retries",
-		"RETRY_INITIAL_BACKOFF":    "retry.initial_backoff",
-		"RETRY_MAX_RETRY_AFTER":    "retry.max_retry_after",
-		"RETRY_MAX_DISCARDED_BODY": "retry.max_discarded_body",
+		"MEDIA_ENABLED":             "media.enabled",
+		"MEDIA_CHUNK_DURATION":      "media.chunk_duration",
+		"MEDIA_CHUNK_MAX_BYTES":     "media.chunk_max_bytes",
+		"MEDIA_AUDIO_BITRATE":       "media.audio_bitrate",
+		"MEDIA_PREPARATION_TIMEOUT": "media.preparation_timeout",
+		"GIGACHAT_CREDENTIALS":      "gigachat_credentials",
+		"GIGACHAT_SCOPE":            "gigachat_scope",
+		"GIGACHAT_MODEL":            "gigachat_model",
+		"GIGACHAT_CA_FILE":          "gigachat_ca_file",
+		"EMBEDDING_PROVIDER":        "embedding_provider",
+		"EMBEDDING_MODEL":           "embedding_model",
+		"DATABASE_URL":              "database_url",
+		"SMART_ASSISTANT_USER_ID":   "smart_assistant_user_id",
+		"WORKER_CONCURRENCY":        "worker_concurrency",
+		"UPLOAD_DIR":                "upload_dir",
+		"MAX_UPLOAD_BYTES":          "max_upload_bytes",
+		"SPEECH_PROVIDER":           "speech_provider",
+		"SPEECH_BASE_URL":           "speech_base_url",
+		"SPEECH_API_KEY":            "speech_api_key",
+		"SPEECH_MODEL":              "speech_model",
+		"LLM_PROVIDER":              "llm_provider",
+		"LLM_BASE_URL":              "llm_base_url",
+		"LLM_API_KEY":               "llm_api_key",
+		"LLM_MODEL":                 "llm_model",
+		"CLIENT_TIMEOUT":            "client_timeout",
+		"TASK_RECOVERY_AFTER":       "task_recovery_after",
+		"PPROF_ADDR":                "pprof_addr",
+		"RETRY_MAX_RETRIES":         "retry.max_retries",
+		"RETRY_INITIAL_BACKOFF":     "retry.initial_backoff",
+		"RETRY_MAX_RETRY_AFTER":     "retry.max_retry_after",
+		"RETRY_MAX_DISCARDED_BODY":  "retry.max_discarded_body",
 	}
 	if err := k.Load(env.Provider(".", env.Opt{TransformFunc: func(key, value string) (string, any) {
 		return keys[key], value
@@ -89,7 +96,8 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("loading environment: %w", err)
 	}
 	cfg := Config{
-		UserID: "local", UploadDir: "./data/uploads", WorkerConcurrency: 2, MaxUploadBytes: 100 << 20,
+		Media:  media.Audio{Enabled: true, ChunkDuration: 5 * time.Minute, ChunkMaxBytes: 20000000, Bitrate: "64k", Timeout: 15 * time.Minute},
+		UserID: "local", UploadDir: "./data/uploads", WorkerConcurrency: 2, MaxUploadBytes: 2 << 30,
 		GigaScope: "GIGACHAT_API_PERS", GigaModel: "GigaChat-2-Pro", EmbeddingModel: "Embeddings",
 		ClientTimeout: 2 * time.Minute, TaskRecoveryAfter: 5 * time.Minute, Retry: httpretry.DefaultConfig(),
 	}
@@ -126,6 +134,9 @@ func Load() (Config, error) {
 	}
 	if cfg.WorkerConcurrency < 1 || cfg.MaxUploadBytes < 1 || cfg.ClientTimeout <= 0 {
 		return Config{}, fmt.Errorf("worker_concurrency, max_upload_bytes and client_timeout must be positive")
+	}
+	if err := cfg.Media.Validate(); err != nil {
+		return Config{}, err
 	}
 	if err := cfg.Retry.Validate(); err != nil {
 		return Config{}, err

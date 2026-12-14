@@ -118,7 +118,7 @@ func (c *Client) send(req *http.Request, result any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("GigaChat HTTP %d", resp.StatusCode)
+		return c.responseError(req, resp)
 	}
 	if result == nil {
 		return nil

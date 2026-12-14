@@ -620,7 +620,7 @@ func (s *Store) RecoverStaleTasks(ctx context.Context, staleBefore time.Time) (i
 	rows, err := tx.Query(ctx, `
 		SELECT id::text, meeting_id::text
 		FROM processing_tasks
-		WHERE status IN ($1, $2, $3) AND updated_at < $4
+		WHERE status IN ($1, $2, $3) AND greatest(updated_at,heartbeat_at) < $4
 		FOR UPDATE SKIP LOCKED
 	`, domain.StatusProcessing, domain.StatusTranscribed, domain.StatusSummarized, staleBefore)
 	if err != nil {
@@ -722,7 +722,7 @@ func (s *Store) ClaimNextTask(ctx context.Context) (domain.ProcessingTask, bool,
 		return domain.ProcessingTask{}, false, fmt.Errorf("selecting next task: %w", err)
 	}
 	var taskID string
-	if err := tx.QueryRow(ctx, `UPDATE processing_tasks SET status = $1, error_text = '', updated_at = now() WHERE id = $2 RETURNING id::text`, domain.StatusProcessing, task.ID).Scan(&taskID); err != nil {
+	if err := tx.QueryRow(ctx, `UPDATE processing_tasks SET status = $1, error_text = '', updated_at = now(), heartbeat_at=now(), attempt=attempt+1 WHERE id = $2 RETURNING id::text,attempt`, domain.StatusProcessing, task.ID).Scan(&taskID, &task.Attempt); err != nil {
 		return domain.ProcessingTask{}, false, fmt.Errorf("marking task processing: %w", err)
 	}
 	if err := appendStatusEvent(ctx, tx, taskID, domain.StatusProcessing, ""); err != nil {
@@ -743,6 +743,10 @@ func (s *Store) SaveTranscript(ctx context.Context, meetingID, transcript string
 		return fmt.Errorf("starting transcript transaction: %w", err)
 	}
 	defer rollbackTransaction(ctx, tx)
+	if err := guardAttempt(ctx, tx, meetingID); err != nil {
+		return err
+	}
+
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO transcripts (meeting_id, content) VALUES ($1, $2)
 		ON CONFLICT (meeting_id) DO UPDATE SET content = EXCLUDED.content, created_at = now()
@@ -767,6 +771,10 @@ func (s *Store) SaveSummary(ctx context.Context, meetingID, summary string) erro
 		return fmt.Errorf("starting summary transaction: %w", err)
 	}
 	defer rollbackTransaction(ctx, tx)
+	if err := guardAttempt(ctx, tx, meetingID); err != nil {
+		return err
+	}
+
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO summaries (meeting_id, content) VALUES ($1, $2)
 		ON CONFLICT (meeting_id) DO UPDATE SET content = EXCLUDED.content, created_at = now()
@@ -791,6 +799,10 @@ func (s *Store) CompleteTask(ctx context.Context, meetingID string) error {
 		return fmt.Errorf("starting completion transaction: %w", err)
 	}
 	defer rollbackTransaction(ctx, tx)
+	if err := guardAttempt(ctx, tx, meetingID); err != nil {
+		return err
+	}
+
 	if err := updateStatus(ctx, tx, meetingID, domain.StatusSummarized, domain.StatusCompleted); err != nil {
 		return err
 	}
@@ -809,6 +821,10 @@ func (s *Store) FailTask(ctx context.Context, meetingID, message string) error {
 		return fmt.Errorf("starting failure transaction: %w", err)
 	}
 	defer rollbackTransaction(ctx, tx)
+	if err := guardAttempt(ctx, tx, meetingID); err != nil {
+		return err
+	}
+
 	var taskID string
 	err = tx.QueryRow(ctx, `
 		UPDATE processing_tasks SET status = $1, error_text = $2, updated_at = now()
@@ -839,6 +855,9 @@ func (s *Store) RequeueTask(ctx context.Context, meetingID, reason string) (doma
 		return "", false, fmt.Errorf("starting task requeue transaction: %w", err)
 	}
 	defer rollbackTransaction(ctx, tx)
+	if err := guardAttempt(ctx, tx, meetingID); err != nil {
+		return "", false, err
+	}
 
 	var taskID string
 	var currentStatus domain.ProcessingStatus
@@ -882,7 +901,7 @@ type rowScanner interface {
 const meetingSelect = `
 	SELECT m.id::text, m.user_id::text, m.source_path, m.original_filename, m.file_size_bytes, m.created_at,
 	       pt.updated_at, pt.status, pt.error_text,
-	       COALESCE(t.content, ''), COALESCE(sm.content, '')
+	       COALESCE(t.content, ''), COALESCE(sm.content, ''), (SELECT count(*) FROM meeting_chunks WHERE meeting_id=m.id AND transcript<>''),(SELECT count(*) FROM meeting_chunks WHERE meeting_id=m.id),(SELECT coalesce(max(end_ms),0) FROM meeting_chunks WHERE meeting_id=m.id)
 	FROM meetings m
 	JOIN processing_tasks pt ON pt.meeting_id = m.id
 	LEFT JOIN transcripts t ON t.meeting_id = m.id
@@ -902,7 +921,7 @@ func scanMeeting(row rowScanner) (domain.Meeting, error) {
 		&meeting.Status,
 		&meeting.Error,
 		&meeting.Transcript,
-		&meeting.Summary,
+		&meeting.Summary, &meeting.ChunksDone, &meeting.ChunksTotal, &meeting.DurationMS,
 	)
 	return meeting, err
 }

@@ -26,21 +26,24 @@ type UploadedFile struct {
 }
 
 type Meeting struct {
-	ID              string
-	UserID          string
-	SourcePath      string
-	OriginalName    string
-	FileSizeBytes   int64
-	CreatedAt       time.Time
-	StatusUpdatedAt time.Time
-	Status          ProcessingStatus
-	Error           string
-	Transcript      string
-	Summary         string
-	SearchSnippet   string
+	ID                      string
+	UserID                  string
+	SourcePath              string
+	OriginalName            string
+	FileSizeBytes           int64
+	CreatedAt               time.Time
+	StatusUpdatedAt         time.Time
+	Status                  ProcessingStatus
+	Error                   string
+	Transcript              string
+	Summary                 string
+	SearchSnippet           string
+	ChunksDone, ChunksTotal int
+	DurationMS              int64
 }
 
 type ProcessingTask struct {
+	Attempt    int64
 	ID         string
 	MeetingID  string
 	SourcePath string

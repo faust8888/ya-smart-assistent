@@ -158,3 +158,43 @@ func TestTokenWaitHonorsCancellationAndSharesRefresh(t *testing.T) {
 		t.Fatalf("canceled cached request: %v", err)
 	}
 }
+
+func TestUploadRejectionIncludesProviderDiagnosticAndRedactsSecrets(t *testing.T) {
+	c, err := New("test-credentials", "scope", "model", "", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.token = "test-access-token"
+	c.expiry = time.Now().Add(time.Hour)
+	c.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/v1/files" {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		if r.FormValue("purpose") != "general" {
+			t.Fatal("missing purpose")
+		}
+		part, header, err := r.FormFile("file")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer part.Close()
+		if header.Header.Get("Content-Type") != "audio/mpeg" {
+			t.Fatal("incorrect MIME")
+		}
+		return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(
+			`{"message":"Invalid audio: test-access-token test-credentials","code":400}`)),
+			Header: http.Header{"X-Request-Id": []string{"upload-123"}}}, nil
+	})
+	path := filepath.Join(t.TempDir(), "part.mp3")
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Transcribe(context.Background(), path)
+	var apiErr *HTTPError
+	if !errors.As(err, &apiErr) || apiErr.Status != 400 || apiErr.RequestID != "upload-123" || !strings.Contains(err.Error(), "Invalid audio") {
+		t.Fatalf("missing diagnostic: %v", err)
+	}
+	if strings.Contains(err.Error(), "test-access-token") || strings.Contains(err.Error(), "test-credentials") {
+		t.Fatalf("secret in error: %v", err)
+	}
+}

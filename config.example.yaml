@@ -3,7 +3,7 @@
 database_url: postgres://postgres:postgres@127.0.0.1:55432/smart_assistent?sslmode=disable
 smart_assistant_user_id: alice
 upload_dir: ./data/uploads
-max_upload_bytes: 104857600
+max_upload_bytes: 2147483648
 
 # Autonomous mode. For audio processing through GigaChat, use gigachat.
 speech_provider: mock
@@ -33,3 +33,10 @@ retry:
   max_retry_after: 10s
   # Bytes drained before closing a response to be retried.
   max_discarded_body: 32768
+
+media:
+  enabled: true
+  chunk_duration: 5m
+  chunk_max_bytes: 20000000
+  audio_bitrate: 64k
+  preparation_timeout: 15m

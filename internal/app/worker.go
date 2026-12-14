@@ -17,6 +17,9 @@ type TranscriptIndex interface {
 func (w *Worker) UseTranscriptIndex(index TranscriptIndex) { w.index = index }
 
 type Worker struct {
+	audio             AudioPreparer
+	chunks            ChunkStore
+	step              time.Duration
 	index             TranscriptIndex
 	files             FileStorage
 	repository        Repository
@@ -131,13 +134,16 @@ func (w *Worker) runWorker(ctx context.Context, workerID int) {
 }
 
 func (w *Worker) process(ctx context.Context, workerID int, task domain.ProcessingTask) {
+	parent := ctx
+	ctx, stop := w.maintainAttempt(ctx, task)
+	defer stop()
 	logger := w.logger.With("trace_id", task.ID, "worker_id", workerID, "meeting_id", task.MeetingID)
 	logger.Info("processing meeting started")
 	w.logStatusChange(logger, domain.StatusCreated, domain.StatusProcessing)
 	logger.Info("speech client request started")
 
 	speechStartedAt := time.Now()
-	transcript, err := w.speech.Transcribe(ctx, task.SourcePath)
+	transcript, parts, err := w.transcribe(ctx, task)
 	if err != nil {
 		if ctx.Err() != nil {
 			logger.Info("speech client request canceled", "duration_ms", time.Since(speechStartedAt).Milliseconds())
@@ -158,7 +164,7 @@ func (w *Worker) process(ctx context.Context, workerID int, task domain.Processi
 	logger.Info("LLM summary request started")
 
 	llmStartedAt := time.Now()
-	summary, err := w.llm.Summarize(ctx, transcript)
+	summary, err := w.summarize(ctx, task.MeetingID, transcript, parts)
 	if err != nil {
 		if ctx.Err() != nil {
 			logger.Info("LLM summary request canceled", "duration_ms", time.Since(llmStartedAt).Milliseconds())
@@ -181,8 +187,9 @@ func (w *Worker) process(ctx context.Context, workerID int, task domain.Processi
 		return
 	}
 	w.logStatusChange(logger, domain.StatusSummarized, domain.StatusCompleted)
-	if w.index != nil && ctx.Err() == nil {
-		if err := w.index.IndexMeeting(ctx, task.MeetingID, transcript); err != nil {
+	stop()
+	if w.index != nil && parent.Err() == nil {
+		if err := w.index.IndexMeeting(parent, task.MeetingID, transcript); err != nil {
 			logger.Error("indexing transcript failed; search will retry", "error", err)
 		}
 	}
@@ -190,7 +197,7 @@ func (w *Worker) process(ctx context.Context, workerID int, task domain.Processi
 
 func (w *Worker) handleProcessingError(ctx context.Context, logger *slog.Logger, meetingID string, currentStatus domain.ProcessingStatus, cause error) {
 	if ctx.Err() == nil {
-		w.fail(logger, meetingID, currentStatus, cause)
+		w.fail(ctx, logger, meetingID, currentStatus, cause)
 		return
 	}
 
@@ -207,8 +214,8 @@ func (w *Worker) handleProcessingError(ctx context.Context, logger *slog.Logger,
 	}
 }
 
-func (w *Worker) fail(logger *slog.Logger, meetingID string, currentStatus domain.ProcessingStatus, cause error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (w *Worker) fail(parent context.Context, logger *slog.Logger, meetingID string, currentStatus domain.ProcessingStatus, cause error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 3*time.Second)
 	defer cancel()
 	if err := w.repository.FailTask(ctx, meetingID, cause.Error()); err != nil {
 		logger.Error("saving failed processing status", "error", err)

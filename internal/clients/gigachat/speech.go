@@ -25,7 +25,7 @@ func (c *Client) Transcribe(ctx context.Context, path string) (text string, err 
 	if ext == ".txt" {
 		return mock.NewSpeech().Transcribe(ctx, path)
 	}
-	types := map[string]string{".mp3": "audio/mp3", ".wav": "audio/wav", ".m4a": "audio/x-m4a", ".ogg": "audio/x-ogg", ".mp4": "audio/mp4", ".webm": "audio/webm"}
+	types := map[string]string{".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/x-m4a", ".ogg": "audio/x-ogg", ".mp4": "audio/mp4", ".webm": "audio/webm"}
 	media, ok := types[ext]
 	if !ok {
 		return "", fmt.Errorf("unsupported audio format %s", ext)
