@@ -10,7 +10,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +19,7 @@ import (
 )
 
 // Transcribe sends an audio attachment with a transcription request.
-func (c *Client) Transcribe(ctx context.Context, path string) (text string, err error) {
+func (c *Client) Transcribe(ctx context.Context, path string) (string, error) {
 	ext := strings.ToLower(filepath.Ext(path))
 	if ext == ".txt" {
 		return mock.NewSpeech().Transcribe(ctx, path)
@@ -30,6 +29,16 @@ func (c *Client) Transcribe(ctx context.Context, path string) (text string, err 
 	if !ok {
 		return "", fmt.Errorf("unsupported audio format %s", ext)
 	}
+	if c.attachments == nil {
+		return "", fmt.Errorf("GigaChat audio requires a persistent attachment cleanup queue")
+	}
+	// Bound the lifetime of an attachment even if the caller has no deadline.
+	timeout := c.http.Timeout
+	if timeout <= 0 {
+		timeout = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	token, err := c.accessToken(ctx)
 	if err != nil {
 		return "", err
@@ -75,16 +84,20 @@ func (c *Client) Transcribe(ctx context.Context, path string) (text string, err 
 	if uploaded.ID == "" {
 		return "", fmt.Errorf("missing GigaChat attachment ID")
 	}
-	defer func() {
+	deadline, _ := ctx.Deadline()
+	if err := c.queueAttachmentDeletion(ctx, uploaded.ID, deadline.Add(10*time.Second)); err != nil {
+		// Do not start a paid recognition without durable cleanup registration.
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		req, e := http.NewRequestWithContext(cleanup, http.MethodPost, apiURL+"/files/"+url.PathEscape(uploaded.ID)+"/delete", nil)
-		if e == nil {
-			req.Header.Set("Authorization", "Bearer "+token)
-			e = c.send(req, nil)
+		if cleanupErr := c.DeleteFile(cleanup, uploaded.ID); cleanupErr != nil {
+			c.logger.Error("removing untracked GigaChat attachment failed", "file_id", uploaded.ID, "error", cleanupErr)
 		}
-		if e != nil && err == nil {
-			err = fmt.Errorf("removing uploaded GigaChat audio: %w", e)
+		return "", fmt.Errorf("registering GigaChat attachment cleanup: %w", err)
+	}
+	defer func() {
+		if err := c.queueAttachmentDeletion(ctx, uploaded.ID, time.Now()); err != nil {
+			// The initial job remains and becomes due after the request deadline.
+			c.logger.Error("scheduling GigaChat attachment cleanup failed", "file_id", uploaded.ID, "error", err)
 		}
 	}()
 	data, err := json.Marshal(map[string]any{"model": c.model, "messages": []any{map[string]any{"role": "user", "content": "Расшифруй аудиозапись дословно. Верни только транскрипцию.", "attachments": []string{uploaded.ID}}}})

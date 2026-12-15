@@ -204,13 +204,14 @@ func TestWorkersResumeSummaryAfterRecovery(t *testing.T) {
 			}
 			speech := &countingAttemptSpeech{}
 			llm := &countingAttemptLLM{}
+			recorded := app.WithLLMOperations(store, llm, app.LLMIdentity{Provider: "fixture", Model: "model", PromptVersion: "v1"}, 2*time.Second)
 			start := func(persistBeforePause bool) *pausedSummaryRepository {
 				t.Helper()
 				repo := &pausedSummaryRepository{pausedTranscriptRepository: &pausedTranscriptRepository{
 					Repository: store, ready: make(chan int64, 1), release: make(chan struct{}),
 					saved: make(chan error, 1), failed: make(chan error, 1), completed: make(chan error, 1),
 				}, persistBeforePause: persistBeforePause}
-				worker := app.NewWorker(repo, nil, speech, llm, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour)
+				worker := app.NewWorker(repo, nil, speech, recorded, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour)
 				runCtx, stop := context.WithCancel(ctx)
 				done := make(chan error, 1)
 				go func() { done <- worker.Run(runCtx, 1) }()
@@ -257,10 +258,8 @@ func TestWorkersResumeSummaryAfterRecovery(t *testing.T) {
 			if err != nil || got.Status != domain.StatusCompleted || got.Transcript != wantTranscript || got.Summary != "summary of "+wantTranscript || got.Error != "" {
 				t.Fatalf("final meeting: %+v, err %v", got, err)
 			}
-			wantLLM := int32(2)
-			if saved {
-				wantLLM = 1
-			}
+			// Even before SaveSummary, the received answer is in the operation ledger.
+			wantLLM := int32(1)
 			if speech.calls.Load() != 1 || llm.calls.Load() != wantLLM {
 				t.Fatalf("client calls: speech=%d, LLM=%d; want 1 and %d", speech.calls.Load(), llm.calls.Load(), wantLLM)
 			}

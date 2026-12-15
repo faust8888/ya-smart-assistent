@@ -707,7 +707,7 @@ func (s *Store) ClaimNextTask(ctx context.Context) (domain.ProcessingTask, bool,
 
 	var task domain.ProcessingTask
 	err = tx.QueryRow(ctx, `
-		SELECT pt.id::text, m.id::text, m.source_path, COALESCE(t.content, ''), COALESCE(sm.content, '')
+		SELECT pt.id::text, m.id::text, m.user_id::text, m.source_path, COALESCE(t.content, ''), COALESCE(sm.content, '')
 		FROM processing_tasks pt
 		JOIN meetings m ON m.id = pt.meeting_id
 		LEFT JOIN transcripts t ON t.meeting_id = m.id
@@ -716,7 +716,7 @@ func (s *Store) ClaimNextTask(ctx context.Context) (domain.ProcessingTask, bool,
 		ORDER BY pt.created_at
 		LIMIT 1
 		FOR UPDATE OF pt SKIP LOCKED
-	`, domain.StatusCreated).Scan(&task.ID, &task.MeetingID, &task.SourcePath, &task.Transcript, &task.Summary)
+	`, domain.StatusCreated).Scan(&task.ID, &task.MeetingID, &task.UserID, &task.SourcePath, &task.Transcript, &task.Summary)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ProcessingTask{}, false, nil

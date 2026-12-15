@@ -17,6 +17,7 @@ type TranscriptIndex interface {
 func (w *Worker) UseTranscriptIndex(index TranscriptIndex) { w.index = index }
 
 type Worker struct {
+	remoteFiles       *remoteFileCleanup
 	audio             AudioPreparer
 	chunks            ChunkStore
 	step              time.Duration
@@ -58,6 +59,13 @@ func (w *Worker) Run(ctx context.Context, concurrency int) error {
 
 	var workers sync.WaitGroup
 	workers.Add(concurrency + 1)
+	if w.remoteFiles != nil {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			w.cleanRemoteFilesLoop(ctx)
+		}()
+	}
 	for index := 0; index < concurrency; index++ {
 		go func(workerID int) {
 			defer workers.Done()
@@ -137,6 +145,7 @@ func (w *Worker) process(ctx context.Context, workerID int, task domain.Processi
 	parent := ctx
 	ctx, stop := w.maintainAttempt(ctx, task)
 	defer stop()
+	ctx = domain.WithLLMScope(ctx, domain.LLMScope{UserID: task.UserID, MeetingID: task.MeetingID})
 	logger := w.logger.With("trace_id", task.ID, "worker_id", workerID, "meeting_id", task.MeetingID)
 	logger.Info("processing meeting started")
 	w.logStatusChange(logger, domain.StatusCreated, domain.StatusProcessing)

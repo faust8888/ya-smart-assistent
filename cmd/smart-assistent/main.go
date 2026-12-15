@@ -16,6 +16,7 @@ import (
 	"smart-assistent/internal/cli"
 	"smart-assistent/internal/clients"
 	"smart-assistent/internal/clients/gigachat"
+	"smart-assistent/internal/clients/openai_compatible"
 	"smart-assistent/internal/config"
 	"smart-assistent/internal/profiling"
 )
@@ -97,12 +98,24 @@ func run(logger *slog.Logger, args []string) error {
 		return err
 	}
 	defer store.Close()
+	if giga != nil {
+		giga.UseAttachmentCleanup(store, logger)
+	}
+	identity := app.LLMIdentity{Provider: cfg.LLMProvider, Endpoint: cfg.LLMBaseURL, Model: cfg.LLMModel, PromptVersion: openai_compatible.PromptVersion, Parameters: "{}"}
+	if cfg.LLMProvider == "gigachat" {
+		identity.Endpoint, identity.Model = "https://api.giga.chat/v1", cfg.GigaModel
+	}
+	llmClient = app.WithLLMOperations(store, llmClient, identity, cfg.ClientTimeout)
 
 	worker := app.NewWorker(store, fileStorage, speechClient, llmClient, logger, 500*time.Millisecond, cfg.TaskRecoveryAfter)
+	if giga != nil {
+		worker.UseRemoteFileCleanup(gigachat.Provider, store, giga)
+	}
 	if cfg.Media.Enabled {
 		worker.UseMedia(cfg.Media, store, cfg.Media.ChunkDuration)
 	}
 	service := app.NewService(store, fileStorage, llmClient, logger)
+	service.UseLLMOperations(store)
 	if cfg.EmbeddingProvider == "gigachat" {
 		setupCtx, stopSetup := context.WithTimeout(rootContext, 10*time.Second)
 		search, err := store.NewSemanticSearch(setupCtx, giga, "gigachat:"+cfg.EmbeddingModel)

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +24,8 @@ const apiURL = "https://api.giga.chat/v1"
 const oauthURL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 
 type Client struct {
+	attachments                               AttachmentCleanupQueue
+	logger                                    *slog.Logger
 	retry                                     httpretry.Config
 	credentials, scope, model, embeddingModel string
 	http                                      *http.Client

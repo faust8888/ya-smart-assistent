@@ -49,6 +49,8 @@ func PrintUsage(writer io.Writer) {
   smart-assistent [--user-id ID] tui
   smart-assistent [--user-id ID] health
   smart-assistent [--user-id ID] retry <meeting-id>
+  smart-assistent [--user-id ID] llm-operations
+  smart-assistent [--user-id ID] llm-retry <operation-id> --accept-possible-charge
   smart-assistent [--user-id ID] delete <meeting-id>
   smart-assistent [--user-id ID] share <meeting-id> <user-id>
   smart-assistent [--user-id ID] unshare <meeting-id> <user-id>
@@ -96,6 +98,14 @@ func HelpRequested(args []string) bool {
 
 func UserFacingError(err error) string {
 	switch {
+	case errors.Is(err, app.ErrLLMOperationUnknown):
+		return "Исход LLM-запроса неизвестен. Автоматический повтор остановлен из-за риска повторной оплаты. Посмотрите llm-operations; явный повтор: llm-retry <operation-id> --accept-possible-charge."
+	case errors.Is(err, app.ErrLLMOperationBusy):
+		return "LLM-запрос ещё выполняется. Новый запрос не отправлен. Проверьте llm-operations позже."
+	case errors.Is(err, app.ErrLLMOperationNotUnknown):
+		return "Явный повтор разрешён только для LLM-операции с неизвестным исходом (unknown)."
+	case errors.Is(err, app.ErrInvalidLLMOperationID):
+		return "Некорректный ID LLM-операции. Скопируйте его из llm-operations."
 	case errors.Is(err, app.ErrInvalidMeetingID):
 		return "Некорректный ID встречи. Укажите UUID из команды list или load."
 	case errors.Is(err, context.DeadlineExceeded):
@@ -356,6 +366,36 @@ func (r Runner) Run(ctx context.Context, args []string) error {
 		}
 		return nil
 
+	case "llm-operations":
+		if err := requireArgs(command, arguments, 0); err != nil {
+			return err
+		}
+		operations, err := r.Service.LLMOperations(ctx, *userID)
+		if err != nil {
+			return err
+		}
+		if len(operations) == 0 {
+			_, err := fmt.Fprintln(r.Out, "LLM-операций пока нет.")
+			return err
+		}
+		for _, op := range operations {
+			if _, err := fmt.Fprintf(r.Out, "%s\t%s\t%s\t%s\tпопыток: %d\n", op.ID, op.MeetingID, op.Stage, op.State, op.Executions); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "llm-retry":
+		if err := requireArgs(command, arguments, 2); err != nil {
+			return err
+		}
+		if arguments[1] != "--accept-possible-charge" {
+			return fmt.Errorf("для повтора укажите --accept-possible-charge: запрос мог быть выполнен и оплачен ранее")
+		}
+		if err := r.Service.RetryLLMOperation(ctx, *userID, arguments[0]); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(r.Out, "Повтор LLM-операции разрешён с риском повторной оплаты. Для выжимки запустите worker; для вопроса повторите исходную команду ask или chat.")
+		return err
 	case "retry":
 		if err := requireArgs(command, arguments, 1); err != nil {
 			return err

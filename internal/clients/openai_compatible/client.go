@@ -13,9 +13,11 @@ import (
 
 	"smart-assistent/internal/app"
 	"smart-assistent/internal/clients/httpretry"
+	"smart-assistent/internal/domain"
 )
 
 const (
+	PromptVersion    = "meeting-prompts-v1"
 	maxRequestBytes  = 2 << 20
 	maxResponseBytes = 4 << 20
 )
@@ -140,7 +142,12 @@ func (c *Client) complete(ctx context.Context, systemPrompt, userPrompt string) 
 		request.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 
-	response, err := httpretry.Do(ctx, c.http, request, c.retry)
+	retry := c.retry
+	if domain.LLMRequestID(ctx) != "" {
+		// The operation ledger owns retry decisions; a single dispatch may be paid.
+		retry.MaxRetries = 0
+	}
+	response, err := httpretry.Do(ctx, c.http, request, retry)
 	if err != nil {
 		return "", fmt.Errorf("sending LLM request: %w", err)
 	}

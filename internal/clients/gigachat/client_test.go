@@ -18,7 +18,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-func TestTranscribeRetriesAttachmentDeletionAfterServiceUnavailable(t *testing.T) {
+func TestDeleteFileRetriesAfterServiceUnavailable(t *testing.T) {
 	c, err := New("test-key", "scope", "model", "", time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -50,12 +50,8 @@ func TestTranscribeRetriesAttachmentDeletionAfterServiceUnavailable(t *testing.T
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 	})
-	path := filepath.Join(t.TempDir(), "meeting.m4a")
-	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := c.Transcribe(context.Background(), path); err != nil || got != "transcript" {
-		t.Fatalf("transcribe: %q, %v", got, err)
+	if err := c.DeleteFile(context.Background(), "fixture"); err != nil {
+		t.Fatalf("delete: %v", err)
 	}
 	if deletions != 2 {
 		t.Fatalf("got %d deletion attempts, want 2", deletions)
@@ -67,6 +63,7 @@ func TestMeetingRequestsUseSharedOAuthToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.UseAttachmentCleanup(&cleanupQueue{}, nil)
 	var paths []string
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		paths = append(paths, r.URL.Path)
@@ -136,6 +133,9 @@ func TestMeetingRequestsUseSharedOAuthToken(t *testing.T) {
 	}
 	if got, err := c.Transcribe(ctx, path); err != nil || got != "результат" {
 		t.Fatalf("transcribe: %q, %v", got, err)
+	}
+	if err := c.DeleteFile(ctx, "fixture"); err != nil {
+		t.Fatal(err)
 	}
 	if got, err := c.Summarize(ctx, "запись"); err != nil || got != "результат" {
 		t.Fatalf("summarize: %q, %v", got, err)
@@ -208,6 +208,7 @@ func TestUploadRejectionIncludesProviderDiagnosticAndRedactsSecrets(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.UseAttachmentCleanup(&cleanupQueue{}, nil)
 	c.token = "test-access-token"
 	c.expiry = time.Now().Add(time.Hour)
 	c.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {

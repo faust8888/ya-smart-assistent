@@ -69,13 +69,13 @@ func (w *Worker) transcribe(ctx context.Context, task domain.ProcessingTask) (st
 
 func (w *Worker) summarize(ctx context.Context, id, transcript string, parts []domain.AudioChunk) (string, error) {
 	if len(parts) < 2 {
-		return w.llm.Summarize(ctx, transcript)
+		return w.summarizeOperation(ctx, "summary", transcript)
 	}
 	summaries := make([]string, 0, len(parts))
 	for _, p := range parts {
 		if p.Summary == "" {
 			var err error
-			p.Summary, err = w.llm.Summarize(ctx, p.Transcript)
+			p.Summary, err = w.summarizeOperation(ctx, fmt.Sprintf("summary/chunk/%d", p.Position), p.Transcript)
 			if err != nil {
 				return "", fmt.Errorf("summarize fragment %d: %w", p.Position+1, err)
 			}
@@ -87,10 +87,11 @@ func (w *Worker) summarize(ctx context.Context, id, transcript string, parts []d
 	}
 	// Bound each synthesis request. Refuse non-shrinking output from the model.
 	const budget = 32000
+	level := 0
 	for {
 		joined := strings.Join(summaries, "\n")
 		if len(joined) <= budget {
-			return w.llm.Summarize(ctx, joined)
+			return w.summarizeOperation(ctx, "summary/final", joined)
 		}
 		var next []string
 		for len(summaries) > 0 {
@@ -102,7 +103,7 @@ func (w *Worker) summarize(ctx context.Context, id, transcript string, parts []d
 			if n == 0 {
 				return "", fmt.Errorf("fragment summary exceeds synthesis budget")
 			}
-			result, err := w.llm.Summarize(ctx, strings.Join(summaries[:n], "\n"))
+			result, err := w.summarizeOperation(ctx, fmt.Sprintf("summary/reduce/%d/%d", level, len(next)), strings.Join(summaries[:n], "\n"))
 			if err != nil {
 				return "", err
 			}
@@ -113,7 +114,14 @@ func (w *Worker) summarize(ctx context.Context, id, transcript string, parts []d
 			return "", fmt.Errorf("model did not shorten intermediate summaries")
 		}
 		summaries = next
+		level++
 	}
+}
+
+func (w *Worker) summarizeOperation(ctx context.Context, stage, text string) (string, error) {
+	scope := domain.LLMRequestScope(ctx)
+	scope.Stage = stage
+	return w.llm.Summarize(domain.WithLLMScope(ctx, scope), text)
 }
 
 func (w *Worker) maintainAttempt(ctx context.Context, task domain.ProcessingTask) (context.Context, func()) {

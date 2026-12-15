@@ -43,6 +43,7 @@ type Meeting struct {
 }
 
 type ProcessingTask struct {
+	UserID     string
 	Attempt    int64
 	ID         string
 	MeetingID  string

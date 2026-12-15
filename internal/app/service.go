@@ -38,11 +38,12 @@ type ContextSearch interface {
 func (s *Service) UseContextSearch(search ContextSearch) { s.search = search }
 
 type Service struct {
-	search     ContextSearch
-	repository Repository
-	files      FileStorage
-	llm        LLMClient
-	logger     *slog.Logger
+	llmOperations LLMOperationManagement
+	search        ContextSearch
+	repository    Repository
+	files         FileStorage
+	llm           LLMClient
+	logger        *slog.Logger
 }
 
 func NewService(repository Repository, files FileStorage, llm LLMClient, logger *slog.Logger) *Service {
@@ -349,7 +350,7 @@ func (s *Service) Chat(ctx context.Context, externalUserID, question string) (st
 		s.logger.Info("LLM chat request started", "user_id", user.ID)
 	}
 	startedAt := time.Now()
-	answer, err := s.llm.Answer(ctx, contextText, question)
+	answer, err := s.llm.Answer(domain.WithLLMScope(ctx, domain.LLMScope{UserID: user.ID, Stage: "chat"}), contextText, question)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Error("LLM chat request failed", "user_id", user.ID, "duration_ms", time.Since(startedAt).Milliseconds(), "error", err)
@@ -398,7 +399,7 @@ func (s *Service) Ask(ctx context.Context, externalUserID, meetingID, question s
 		s.logger.Info("LLM meeting question request started", "user_id", user.ID, "meeting_id", meeting.ID)
 	}
 	startedAt := time.Now()
-	answer, err := s.llm.Answer(ctx, contextText, question)
+	answer, err := s.llm.Answer(domain.WithLLMScope(ctx, domain.LLMScope{UserID: user.ID, MeetingID: meeting.ID, Stage: "ask"}), contextText, question)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Error("LLM meeting question request failed", "user_id", user.ID, "meeting_id", meeting.ID, "duration_ms", time.Since(startedAt).Milliseconds(), "error", err)
