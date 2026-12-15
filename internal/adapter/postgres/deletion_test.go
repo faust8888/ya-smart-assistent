@@ -31,9 +31,11 @@ func TestDeleteProtectsActiveStagesAndRetriesCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := store.ClaimNextTask(ctx); err != nil || !ok {
+	task, ok, err := store.ClaimNextTask(ctx)
+	if err != nil || !ok {
 		t.Fatalf("claim: %v, %v", ok, err)
 	}
+	ctx = domain.WithAttempt(ctx, task.Attempt)
 	checkProtected := func() {
 		t.Helper()
 		if err := svc.Delete(ctx, "alice", meeting.ID); !errors.Is(err, app.ErrMeetingProcessing) {

@@ -1,11 +1,21 @@
 package postgres
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"smart-assistent/internal/domain"
 )
+
+func TestGuardAttemptRejectsMissingOrInvalidAttempt(t *testing.T) {
+	for _, attempt := range []int64{0, -1} {
+		ctx := domain.WithAttempt(context.Background(), attempt)
+		if err := guardAttempt(ctx, nil, "fixture"); err == nil {
+			t.Fatalf("attempt %d bypassed the guard", attempt)
+		}
+	}
+}
 
 func TestChunkCheckpointsSurviveRecoveryAndFenceOldWorker(t *testing.T) {
 	ctx, store := newTestStore(t)

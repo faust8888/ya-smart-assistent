@@ -18,6 +18,50 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
+func TestTranscribeRetriesAttachmentDeletionAfterServiceUnavailable(t *testing.T) {
+	c, err := New("test-key", "scope", "model", "", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.token = "test-token"
+	c.expiry = time.Now().Add(time.Hour)
+	c.retry.InitialBackoff = time.Nanosecond
+	deletions := 0
+	c.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		status, body := http.StatusOK, "{}"
+		switch r.URL.Path {
+		case "/v1/files":
+			body = `{"id":"fixture"}`
+		case "/v1/chat/completions":
+			body = `{"choices":[{"message":{"content":"transcript"}}]}`
+		case "/v1/files/fixture/delete":
+			deletions++
+			if r.Method != http.MethodPost || (r.Body != nil && r.Body != http.NoBody) {
+				t.Fatal("expected deletion POST without a body")
+			}
+			if r.Header.Get("Authorization") != "Bearer test-token" {
+				t.Fatal("missing bearer token on deletion")
+			}
+			if deletions == 1 {
+				status = http.StatusServiceUnavailable
+			}
+		default:
+			t.Fatalf("unexpected URL %s", r.URL)
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})
+	path := filepath.Join(t.TempDir(), "meeting.m4a")
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Transcribe(context.Background(), path); err != nil || got != "transcript" {
+		t.Fatalf("transcribe: %q, %v", got, err)
+	}
+	if deletions != 2 {
+		t.Fatalf("got %d deletion attempts, want 2", deletions)
+	}
+}
+
 func TestMeetingRequestsUseSharedOAuthToken(t *testing.T) {
 	c, err := New("test-key", "GIGACHAT_API_PERS", "test-model", "", time.Second)
 	if err != nil {

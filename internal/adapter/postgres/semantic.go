@@ -15,6 +15,7 @@ import (
 var semanticSchema string
 
 type Embedder interface {
+	// Embed returns one vector per input text, in input order, on success.
 	Embed(context.Context, []string) ([][]float32, error)
 }
 type SemanticSearch struct {
@@ -127,9 +128,13 @@ func (s *SemanticSearch) IndexMeeting(ctx context.Context, id, transcript string
 	}
 	var vectors [][]float32
 	for i := 0; i < len(chunks); i += 16 {
-		batch, err := s.client.Embed(ctx, chunks[i:min(i+16, len(chunks))])
+		inputs := chunks[i:min(i+16, len(chunks))]
+		batch, err := s.client.Embed(ctx, inputs)
 		if err != nil {
 			return err
+		}
+		if len(batch) != len(inputs) {
+			return fmt.Errorf("embedding batch at offset %d: got %d vectors, want %d", i, len(batch), len(inputs))
 		}
 		vectors = append(vectors, batch...)
 	}

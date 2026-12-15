@@ -29,6 +29,7 @@ type Repository interface {
 	RecoverStaleTasks(ctx context.Context, staleBefore time.Time) (int, error)
 	ChatContext(ctx context.Context, userID string, limit int) (string, error)
 	ClaimNextTask(ctx context.Context) (domain.ProcessingTask, bool, error)
+	// Worker writes require the claimed task's attempt in ctx via domain.WithAttempt.
 	SaveTranscript(ctx context.Context, meetingID, transcript string) error
 	SaveSummary(ctx context.Context, meetingID, summary string) error
 	CompleteTask(ctx context.Context, meetingID string) error

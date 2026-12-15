@@ -9,11 +9,14 @@ import (
 
 func guardAttempt(ctx context.Context, tx pgx.Tx, id string) error {
 	attempt := domain.Attempt(ctx)
-	if attempt == 0 {
-		return nil
+	if attempt <= 0 {
+		return fmt.Errorf("processing attempt is required")
 	}
 	var ok bool
-	return tx.QueryRow(ctx, `SELECT true FROM processing_tasks WHERE meeting_id=$1 AND attempt=$2 AND status IN ('processing','transcribed','summarized') FOR UPDATE`, id, attempt).Scan(&ok)
+	if err := tx.QueryRow(ctx, `SELECT true FROM processing_tasks WHERE meeting_id=$1 AND attempt=$2 AND status IN ('processing','transcribed','summarized') FOR UPDATE`, id, attempt).Scan(&ok); err != nil {
+		return fmt.Errorf("checking processing attempt %d: %w", attempt, err)
+	}
+	return nil
 }
 func (s *Store) Heartbeat(ctx context.Context, id string) error {
 	res, err := s.pool.Exec(ctx, `UPDATE processing_tasks SET heartbeat_at=now() WHERE meeting_id=$1 AND attempt=$2 AND status IN ('processing','transcribed','summarized')`, id, domain.Attempt(ctx))

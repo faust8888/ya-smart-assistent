@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -9,6 +10,59 @@ import (
 )
 
 type fixtureEmbedder struct{}
+
+type embedderFunc func(context.Context, []string) ([][]float32, error)
+
+func (f embedderFunc) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	return f(ctx, texts)
+}
+
+func TestIndexMeetingRejectsMismatchedEmbeddingBatch(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		offset int
+		delta  int
+	}{
+		{name: "first batch missing vector", offset: 0, delta: -1},
+		{name: "first batch extra vector", offset: 0, delta: 1},
+		{name: "final batch missing vector", offset: 16, delta: -1},
+		{name: "final batch extra vector", offset: 16, delta: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			client := embedderFunc(func(_ context.Context, texts []string) ([][]float32, error) {
+				offset := calls * 16
+				calls++
+				wantInputs := 16
+				if offset == 16 {
+					wantInputs = 1
+				}
+				if len(texts) != wantInputs {
+					t.Fatalf("batch at offset %d: got %d texts, want %d", offset, len(texts), wantInputs)
+				}
+				count := len(texts)
+				if offset == tc.offset {
+					count += tc.delta
+				}
+				return make([][]float32, count), nil
+			})
+			// No store is needed: invalid batches must be rejected before database access.
+			search := &SemanticSearch{client: client}
+			err := search.IndexMeeting(context.Background(), "fixture", strings.Repeat("a", 480*17))
+			wantInputs := 16
+			if tc.offset == 16 {
+				wantInputs = 1
+			}
+			wantErr := fmt.Sprintf("embedding batch at offset %d: got %d vectors, want %d", tc.offset, wantInputs+tc.delta, wantInputs)
+			if err == nil || err.Error() != wantErr {
+				t.Fatalf("error = %v, want %q", err, wantErr)
+			}
+			if calls != tc.offset/16+1 {
+				t.Fatalf("got %d embedding calls, want %d", calls, tc.offset/16+1)
+			}
+		})
+	}
+}
 
 type sizedEmbedder int
 
@@ -54,9 +108,11 @@ func TestSemanticContextHonorsSharingAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := store.ClaimNextTask(ctx); err != nil || !ok {
+	task, ok, err := store.ClaimNextTask(ctx)
+	if err != nil || !ok {
 		t.Fatalf("claim: %v, %v", ok, err)
 	}
+	ctx = domain.WithAttempt(ctx, task.Attempt)
 	if err := store.SaveTranscript(ctx, m.ID, "Перенесли релиз на март"); err != nil {
 		t.Fatal(err)
 	}

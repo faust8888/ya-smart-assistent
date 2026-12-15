@@ -68,6 +68,7 @@ func TestRecoverStaleIntermediateTasks(t *testing.T) {
 				if err != nil || !found || task.MeetingID != m.ID {
 					t.Fatalf("claim: %+v, found %t, err %v", task, found, err)
 				}
+				ctx = domain.WithAttempt(ctx, task.Attempt)
 			}
 			claim()
 			if err := store.SaveTranscript(ctx, m.ID, "текст"); err != nil {
@@ -97,6 +98,111 @@ func TestRecoverStaleIntermediateTasks(t *testing.T) {
 			}
 			if n, err := store.RecoverStaleTasks(ctx, cutoff); err != nil || n != 0 {
 				t.Fatalf("completed: count %d, err %v", n, err)
+			}
+		})
+	}
+}
+
+func TestTaskWritesRequireCurrentAttemptAfterRecovery(t *testing.T) {
+	for _, stage := range []domain.ProcessingStatus{domain.StatusProcessing, domain.StatusTranscribed, domain.StatusSummarized} {
+		t.Run(string(stage), func(t *testing.T) {
+			ctx, store := newTestStore(t)
+			user, _, err := store.EnsureUser(ctx, "alice")
+			if err != nil {
+				t.Fatal(err)
+			}
+			meeting, err := store.CreateMeetingWithTask(ctx, user.ID, domain.UploadedFile{Path: "meeting.txt"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim := func() domain.ProcessingTask {
+				t.Helper()
+				task, found, err := store.ClaimNextTask(ctx)
+				if err != nil || !found || task.MeetingID != meeting.ID {
+					t.Fatalf("claim: %+v, found %t, err %v", task, found, err)
+				}
+				return task
+			}
+			first := claim()
+			oldCtx := domain.WithAttempt(ctx, first.Attempt)
+			if n, err := store.RecoverStaleTasks(ctx, time.Now().Add(time.Hour)); err != nil || n != 1 {
+				t.Fatalf("recover: count %d, err %v", n, err)
+			}
+			second := claim()
+			if second.Attempt <= first.Attempt {
+				t.Fatalf("attempt did not advance: %d -> %d", first.Attempt, second.Attempt)
+			}
+			currentCtx := domain.WithAttempt(ctx, second.Attempt)
+			if stage != domain.StatusProcessing {
+				if err := store.SaveTranscript(currentCtx, meeting.ID, "current transcript"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if stage == domain.StatusSummarized {
+				if err := store.SaveSummary(currentCtx, meeting.ID, "current summary"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Include timestamps and history so rejected writes cannot leave side effects.
+			snapshot := func() string {
+				t.Helper()
+				var state string
+				err := store.pool.QueryRow(ctx, `SELECT jsonb_build_object(
+					'task', to_jsonb(pt), 'meeting', to_jsonb(m),
+					'transcript', (SELECT to_jsonb(t) FROM transcripts t WHERE t.meeting_id=m.id),
+					'summary', (SELECT to_jsonb(s) FROM summaries s WHERE s.meeting_id=m.id),
+					'events', (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM processing_task_events e WHERE e.task_id=pt.id)
+				)::text FROM meetings m JOIN processing_tasks pt ON pt.meeting_id=m.id WHERE m.id=$1`, meeting.ID).Scan(&state)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return state
+			}
+			before := snapshot()
+			writes := []struct {
+				name string
+				run  func(context.Context) error
+			}{
+				{"transcript", func(c context.Context) error { return store.SaveTranscript(c, meeting.ID, "outdated transcript") }},
+				{"summary", func(c context.Context) error { return store.SaveSummary(c, meeting.ID, "outdated summary") }},
+				{"completion", func(c context.Context) error { return store.CompleteTask(c, meeting.ID) }},
+				{"failure", func(c context.Context) error { return store.FailTask(c, meeting.ID, "outdated error") }},
+				{"requeue", func(c context.Context) error {
+					_, requeued, err := store.RequeueTask(c, meeting.ID, "outdated requeue")
+					if requeued {
+						t.Error("expired attempt requeued task")
+					}
+					return err
+				}},
+			}
+			for _, attempt := range []struct {
+				name string
+				ctx  context.Context
+			}{{"expired", oldCtx}, {"missing", ctx}} {
+				for _, write := range writes {
+					t.Run(attempt.name+"/"+write.name, func(t *testing.T) {
+						if err := write.run(attempt.ctx); err == nil {
+							t.Fatal("write without a current attempt succeeded")
+						}
+						if after := snapshot(); after != before {
+							t.Fatalf("rejected write changed persisted state:\nbefore: %s\nafter: %s", before, after)
+						}
+					})
+				}
+			}
+			// A rejected stale write must not prevent the current worker from finishing.
+			if stage == domain.StatusProcessing {
+				if err := store.SaveTranscript(currentCtx, meeting.ID, "current transcript"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if stage != domain.StatusSummarized {
+				if err := store.SaveSummary(currentCtx, meeting.ID, "current summary"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.CompleteTask(currentCtx, meeting.ID); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

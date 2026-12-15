@@ -41,7 +41,7 @@ func Do(ctx context.Context, client *http.Client, request *http.Request, options
 	}
 	for attempt := 0; ; attempt++ {
 		attemptRequest := request.Clone(ctx)
-		if attempt > 0 {
+		if attempt > 0 && request.Body != nil && request.Body != http.NoBody {
 			if request.GetBody == nil {
 				return nil, http.ErrBodyNotAllowed
 			}
