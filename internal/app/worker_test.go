@@ -14,15 +14,17 @@ import (
 
 type workerRepository struct {
 	repositoryFake
-	mu        sync.Mutex
-	pending   []domain.ProcessingTask
-	statuses  map[string]domain.ProcessingStatus
-	completed chan string
-	requeued  chan string
+	mu          sync.Mutex
+	pending     []domain.ProcessingTask
+	statuses    map[string]domain.ProcessingStatus
+	transcripts map[string]string
+	summaries   map[string]string
+	completed   chan string
+	requeued    chan string
 }
 
 func newWorkerRepository(count int) *workerRepository {
-	r := &workerRepository{statuses: make(map[string]domain.ProcessingStatus), completed: make(chan string, count), requeued: make(chan string, count)}
+	r := &workerRepository{statuses: make(map[string]domain.ProcessingStatus), transcripts: make(map[string]string), summaries: make(map[string]string), completed: make(chan string, count), requeued: make(chan string, count)}
 	for i := 0; i < count; i++ {
 		id := fmt.Sprintf("meeting-%d", i)
 		r.pending = append(r.pending, domain.ProcessingTask{ID: id, MeetingID: id})
@@ -44,16 +46,18 @@ func (r *workerRepository) ClaimNextTask(ctx context.Context) (domain.Processing
 	r.statuses[task.MeetingID] = domain.StatusProcessing
 	return task, true, nil
 }
-func (r *workerRepository) SaveTranscript(_ context.Context, id, _ string) error {
+func (r *workerRepository) SaveTranscript(_ context.Context, id, text string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.statuses[id] = domain.StatusTranscribed
+	r.transcripts[id] = text
 	return nil
 }
-func (r *workerRepository) SaveSummary(_ context.Context, id, _ string) error {
+func (r *workerRepository) SaveSummary(_ context.Context, id, text string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.statuses[id] = domain.StatusSummarized
+	r.summaries[id] = text
 	return nil
 }
 func (r *workerRepository) CompleteTask(_ context.Context, id string) error {
@@ -192,6 +196,53 @@ func TestWorkerShutdownRequeuesTaskDuringExternalCall(t *testing.T) {
 			case <-r.completed:
 				t.Fatal("interrupted task completed")
 			default:
+			}
+		})
+	}
+}
+
+func TestWorkerReusesDurableCheckpoints(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		summary   string
+		chunks    []domain.AudioChunk
+		wantInput string
+		wantCalls int
+	}{
+		{name: "saved transcript", wantInput: "saved transcript", wantCalls: 1},
+		{name: "saved final summary", summary: "saved summary"},
+		{name: "saved chunk summaries", chunks: []domain.AudioChunk{
+			{Position: 0, Transcript: "part one", Summary: "summary one"},
+			{Position: 1, Transcript: "part two", Summary: "summary two"},
+		}, wantInput: "summary one\nsummary two", wantCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newWorkerRepository(1)
+			task := r.pending[0]
+			task.Transcript, task.Summary, task.Chunks = "saved transcript", tc.summary, tc.chunks
+			speechCalls, llmCalls := 0, 0
+			speech := speechFunc(func(context.Context, string) (string, error) {
+				speechCalls++
+				return "unexpected transcript", nil
+			})
+			llm := summaryFunc(func(_ context.Context, text string) (string, error) {
+				llmCalls++
+				if text != tc.wantInput {
+					t.Errorf("LLM input = %q, want %q", text, tc.wantInput)
+				}
+				return "new summary", nil
+			})
+			w := NewWorker(r, nil, speech, llm, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour)
+			w.process(context.Background(), 1, task)
+			if speechCalls != 0 || llmCalls != tc.wantCalls {
+				t.Fatalf("calls: speech=%d, LLM=%d; want 0 and %d", speechCalls, llmCalls, tc.wantCalls)
+			}
+			wantSummary := tc.summary
+			if wantSummary == "" {
+				wantSummary = "new summary"
+			}
+			if r.statuses[task.MeetingID] != domain.StatusCompleted || r.transcripts[task.MeetingID] != task.Transcript || r.summaries[task.MeetingID] != wantSummary {
+				t.Fatalf("unexpected result: status=%s, transcript=%q, summary=%q", r.statuses[task.MeetingID], r.transcripts[task.MeetingID], r.summaries[task.MeetingID])
 			}
 		})
 	}

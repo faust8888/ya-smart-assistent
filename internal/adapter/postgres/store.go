@@ -707,19 +707,31 @@ func (s *Store) ClaimNextTask(ctx context.Context) (domain.ProcessingTask, bool,
 
 	var task domain.ProcessingTask
 	err = tx.QueryRow(ctx, `
-		SELECT pt.id::text, m.id::text, m.source_path
+		SELECT pt.id::text, m.id::text, m.source_path, COALESCE(t.content, ''), COALESCE(sm.content, '')
 		FROM processing_tasks pt
 		JOIN meetings m ON m.id = pt.meeting_id
+		LEFT JOIN transcripts t ON t.meeting_id = m.id
+		LEFT JOIN summaries sm ON sm.meeting_id = m.id
 		WHERE pt.status = $1
 		ORDER BY pt.created_at
 		LIMIT 1
 		FOR UPDATE OF pt SKIP LOCKED
-	`, domain.StatusCreated).Scan(&task.ID, &task.MeetingID, &task.SourcePath)
+	`, domain.StatusCreated).Scan(&task.ID, &task.MeetingID, &task.SourcePath, &task.Transcript, &task.Summary)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ProcessingTask{}, false, nil
 		}
 		return domain.ProcessingTask{}, false, fmt.Errorf("selecting next task: %w", err)
+	}
+	if task.Transcript != "" && task.Summary == "" {
+		rows, err := tx.Query(ctx, `SELECT position,start_ms,end_ms,transcript,summary FROM meeting_chunks WHERE meeting_id=$1 ORDER BY position`, task.MeetingID)
+		if err != nil {
+			return domain.ProcessingTask{}, false, fmt.Errorf("loading task chunks: %w", err)
+		}
+		task.Chunks, err = pgx.CollectRows(rows, pgx.RowToStructByPos[domain.AudioChunk])
+		if err != nil {
+			return domain.ProcessingTask{}, false, fmt.Errorf("scanning task chunks: %w", err)
+		}
 	}
 	var taskID string
 	if err := tx.QueryRow(ctx, `UPDATE processing_tasks SET status = $1, error_text = '', updated_at = now(), heartbeat_at=now(), attempt=attempt+1 WHERE id = $2 RETURNING id::text,attempt`, domain.StatusProcessing, task.ID).Scan(&taskID, &task.Attempt); err != nil {

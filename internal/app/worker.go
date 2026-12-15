@@ -140,43 +140,49 @@ func (w *Worker) process(ctx context.Context, workerID int, task domain.Processi
 	logger := w.logger.With("trace_id", task.ID, "worker_id", workerID, "meeting_id", task.MeetingID)
 	logger.Info("processing meeting started")
 	w.logStatusChange(logger, domain.StatusCreated, domain.StatusProcessing)
-	logger.Info("speech client request started")
-
-	speechStartedAt := time.Now()
-	transcript, parts, err := w.transcribe(ctx, task)
-	if err != nil {
-		if ctx.Err() != nil {
-			logger.Info("speech client request canceled", "duration_ms", time.Since(speechStartedAt).Milliseconds())
-		} else {
-			logger.Error("speech client request failed", "duration_ms", time.Since(speechStartedAt).Milliseconds(), "error", err)
+	transcript, parts := task.Transcript, task.Chunks
+	if transcript == "" {
+		logger.Info("speech client request started")
+		speechStartedAt := time.Now()
+		var err error
+		transcript, parts, err = w.transcribe(ctx, task)
+		if err != nil {
+			if ctx.Err() != nil {
+				logger.Info("speech client request canceled", "duration_ms", time.Since(speechStartedAt).Milliseconds())
+			} else {
+				logger.Error("speech client request failed", "duration_ms", time.Since(speechStartedAt).Milliseconds(), "error", err)
+			}
+			w.handleProcessingError(ctx, logger, task.MeetingID, domain.StatusProcessing, fmt.Errorf("transcribing meeting: %w", err))
+			return
 		}
-		w.handleProcessingError(ctx, logger, task.MeetingID, domain.StatusProcessing, fmt.Errorf("transcribing meeting: %w", err))
-		return
+		logger.Info("speech client request completed", "duration_ms", time.Since(speechStartedAt).Milliseconds())
+	} else {
+		logger.Info("saved transcript reused")
 	}
-	logger.Info("speech client request completed",
-		"duration_ms", time.Since(speechStartedAt).Milliseconds(),
-	)
 	if err := w.repository.SaveTranscript(ctx, task.MeetingID, transcript); err != nil {
 		w.handleProcessingError(ctx, logger, task.MeetingID, domain.StatusProcessing, fmt.Errorf("saving transcript: %w", err))
 		return
 	}
 	w.logStatusChange(logger, domain.StatusProcessing, domain.StatusTranscribed)
-	logger.Info("LLM summary request started")
-
-	llmStartedAt := time.Now()
-	summary, err := w.summarize(ctx, task.MeetingID, transcript, parts)
-	if err != nil {
-		if ctx.Err() != nil {
-			logger.Info("LLM summary request canceled", "duration_ms", time.Since(llmStartedAt).Milliseconds())
-		} else {
-			logger.Error("LLM summary request failed", "duration_ms", time.Since(llmStartedAt).Milliseconds(), "error", err)
+	summary := task.Summary
+	if summary == "" {
+		logger.Info("LLM summary request started")
+		llmStartedAt := time.Now()
+		var err error
+		summary, err = w.summarize(ctx, task.MeetingID, transcript, parts)
+		if err != nil {
+			if ctx.Err() != nil {
+				logger.Info("LLM summary request canceled", "duration_ms", time.Since(llmStartedAt).Milliseconds())
+			} else {
+				logger.Error("LLM summary request failed", "duration_ms", time.Since(llmStartedAt).Milliseconds(), "error", err)
+			}
+			w.handleProcessingError(ctx, logger, task.MeetingID, domain.StatusTranscribed, fmt.Errorf("summarizing meeting: %w", err))
+			return
 		}
-		w.handleProcessingError(ctx, logger, task.MeetingID, domain.StatusTranscribed, fmt.Errorf("summarizing meeting: %w", err))
-		return
+		logger.Info("LLM summary request completed", "duration_ms", time.Since(llmStartedAt).Milliseconds())
+	} else {
+		logger.Info("saved summary reused")
 	}
-	logger.Info("LLM summary request completed",
-		"duration_ms", time.Since(llmStartedAt).Milliseconds(),
-	)
 	if err := w.repository.SaveSummary(ctx, task.MeetingID, summary); err != nil {
 		w.handleProcessingError(ctx, logger, task.MeetingID, domain.StatusTranscribed, fmt.Errorf("saving summary: %w", err))
 		return

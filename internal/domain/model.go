@@ -47,6 +47,10 @@ type ProcessingTask struct {
 	ID         string
 	MeetingID  string
 	SourcePath string
+	// Durable checkpoints loaded when the task is claimed again.
+	Transcript string
+	Summary    string
+	Chunks     []AudioChunk
 }
 
 type ProcessingEvent struct {

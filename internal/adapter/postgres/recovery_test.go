@@ -125,10 +125,24 @@ func TestTaskWritesRequireCurrentAttemptAfterRecovery(t *testing.T) {
 			}
 			first := claim()
 			oldCtx := domain.WithAttempt(ctx, first.Attempt)
+			// The original worker may already have persisted results before recovery.
+			if stage != domain.StatusProcessing {
+				if err := store.SaveTranscript(oldCtx, meeting.ID, "first attempt transcript"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if stage == domain.StatusSummarized {
+				if err := store.SaveSummary(oldCtx, meeting.ID, "first attempt summary"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if n, err := store.RecoverStaleTasks(ctx, time.Now().Add(time.Hour)); err != nil || n != 1 {
 				t.Fatalf("recover: count %d, err %v", n, err)
 			}
 			second := claim()
+			if second.ID != first.ID || second.MeetingID != first.MeetingID {
+				t.Fatalf("reclaimed a different task: first %+v, second %+v", first, second)
+			}
 			if second.Attempt <= first.Attempt {
 				t.Fatalf("attempt did not advance: %d -> %d", first.Attempt, second.Attempt)
 			}
@@ -203,6 +217,21 @@ func TestTaskWritesRequireCurrentAttemptAfterRecovery(t *testing.T) {
 			}
 			if err := store.CompleteTask(currentCtx, meeting.ID); err != nil {
 				t.Fatal(err)
+			}
+			// Read back the actual result, rather than only checking rejected writes.
+			result, err := store.GetMeeting(ctx, user.ID, meeting.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Status != domain.StatusCompleted || result.Transcript != "current transcript" || result.Summary != "current summary" || result.Error != "" || result.UserID != user.ID {
+				t.Fatalf("result does not belong to the current attempt: %+v", result)
+			}
+			var storedAttempt int64
+			if err := store.pool.QueryRow(ctx, `SELECT attempt FROM processing_tasks WHERE id=$1`, second.ID).Scan(&storedAttempt); err != nil {
+				t.Fatal(err)
+			}
+			if storedAttempt != second.Attempt {
+				t.Fatalf("result completed under attempt %d, want %d", storedAttempt, second.Attempt)
 			}
 		})
 	}
