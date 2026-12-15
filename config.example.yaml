@@ -1,0 +1,42 @@
+# Copy to config.yaml. Paths are relative to the process working directory.
+# Credentials may be supplied using GIGACHAT_CREDENTIALS and DATABASE_URL.
+database_url: postgres://postgres:postgres@127.0.0.1:55432/smart_assistent?sslmode=disable
+smart_assistant_user_id: alice
+upload_dir: ./data/uploads
+max_upload_bytes: 2147483648
+
+# Autonomous mode. For audio processing through GigaChat, use gigachat.
+speech_provider: mock
+llm_provider: mock
+embedding_provider: none
+embedding_model: Embeddings
+gigachat_scope: GIGACHAT_API_PERS
+gigachat_model: GigaChat-2-Pro
+# gigachat_ca_file: /absolute/path/to/Russian_Trusted_CA.pem
+# gigachat_credentials: ""
+# speech_base_url: https://speech.example.com/v1
+# speech_model: model-name
+# speech_api_key: ""
+# llm_base_url: https://llm.example.com/v1
+# llm_model: model-name
+# llm_api_key: ""
+
+worker_concurrency: 2
+client_timeout: 2m
+task_recovery_after: 5m
+pprof_addr: ""
+retry:
+  # Additional attempts, excluding the initial request. Zero disables retries.
+  max_retries: 3
+  initial_backoff: 250ms
+  # Cap for Retry-After headers, independently of exponential backoff.
+  max_retry_after: 10s
+  # Bytes drained before closing a response to be retried.
+  max_discarded_body: 32768
+
+media:
+  enabled: true
+  chunk_duration: 5m
+  chunk_max_bytes: 20000000
+  audio_bitrate: 64k
+  preparation_timeout: 15m
